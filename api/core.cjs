@@ -1,0 +1,544 @@
+// Motos03 API — núcleo compartilhado local (Node) e nuvem (Cloudflare Worker).
+// Sem dependências. Banco: Neon Postgres via endpoint SQL HTTP.
+// Segredos só do ambiente: DATABASE_URL e ADMIN_TOKEN (secret do Worker /
+// variável local). Nunca no código, nunca no chat, nunca na tela.
+//
+// Rotas:
+//   GET  /api/versao | GET /api/health
+//   GET|POST /api/dados/:tabela   (select/insert/update/delete)
+//   POST /api/invoke/:funcao      (501 até migrar cada Edge Function)
+//   GET  /api/configurar          (catálogo A–F + só configurada/não)
+//   POST /api/configurar          ({ nome, valor } salva UMA chave,
+//                                  criptografada na tabela configurar)
+//   POST /api/configurar/aplicar  (grava DATABASE_URL/ADMIN_TOKEN como
+//                                  secrets do Worker via API Cloudflare)
+'use strict';
+
+const VERSAO = '0.2.0';
+const WORKER_NOME = 'motos03-api';
+
+// Tabelas do banco `motos` (db/schema-neon.sql). Fora da lista = 404.
+const TABELAS = new Set(('carts channel_sites competitor_price_history competitor_products competitors contacts cost_closings cost_revaluations crm_deals crm_interactions crm_pipeline_stages crm_tasks finance_accounts finance_transactions import_trackings marketing_posts order_headers order_items payable_installments payables payment_conditions product_categories product_channel_links product_cost_movements product_items product_skus product_suppliers product_variants product_custom_fields product_custom_values purchase_order_items purchase_orders receivable_installments receivables referrals settings stock_valuation_layers supplier_listings suppliers tax_profiles sync_history sales_channels users').split(' '));
+
+// Leitura pública: só catálogo/vitrine. Todo o resto (users, financeiro,
+// pedidos, CRM, canais com credenciais, contatos...) exige token Admin.
+const PUBLICAS = new Set(['product_items', 'product_categories', 'product_skus',
+  'product_variants', 'product_custom_fields', 'product_custom_values',
+  'settings', 'marketing_posts']);
+
+// Nunca expostas, nem com token, pela API genérica de dados.
+// (A tabela configurar só é acessada pelas rotas /api/configurar, que
+// nunca devolvem valores — só "configurada / não configurada".)
+const BLOQUEADAS = new Set(['configurar', 'configuracoes']);
+
+const IDENT = /^[a-z_][a-z0-9_]*$/;
+const cacheColunas = new Map();
+
+function json(status, corpo) {
+  return new Response(JSON.stringify(corpo), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    },
+  });
+}
+const erro = (status, msg) => Object.assign(new Error(msg), { status });
+
+async function sql(env, query, params) {
+  if (!env.DATABASE_URL) throw erro(503, 'DATABASE_URL não configurada no servidor');
+  const u = new URL(env.DATABASE_URL);
+  const r = await fetch('https://' + u.host + '/sql', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Neon-Connection-String': env.DATABASE_URL },
+    body: JSON.stringify({ query, params: params || [] }),
+  });
+  const texto = await r.text();
+  let dados;
+  try { dados = JSON.parse(texto); } catch { dados = null; }
+  if (!r.ok) {
+    const msg = (dados && (dados.message || dados.error)) || ('Neon HTTP ' + r.status);
+    throw erro(502, msg);
+  }
+  return (dados && dados.rows) || [];
+}
+
+async function colunas(env, tabela) {
+  if (cacheColunas.has(tabela)) return cacheColunas.get(tabela);
+  const rows = await sql(env,
+    'select column_name from information_schema.columns where table_schema = $1 and table_name = $2',
+    ['public', tabela]);
+  const cols = new Set(rows.map((r) => r.column_name));
+  if (cols.size) cacheColunas.set(tabela, cols);
+  return cols;
+}
+
+function ehAdmin(req, env) {
+  if (!env.ADMIN_TOKEN) return false;
+  const cab = req.headers.get('x-admin-token') ||
+    (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  return cab !== '' && cab === env.ADMIN_TOKEN;
+}
+
+function exigirAdmin(req, env) {
+  if (!env.ADMIN_TOKEN) throw erro(503, 'ADMIN_TOKEN não configurado no servidor; escrita desligada');
+  if (!ehAdmin(req, env)) throw erro(401, 'Token Admin ausente ou inválido');
+}
+
+function validarTabela(tabela) {
+  if (BLOQUEADAS.has(tabela)) throw erro(403, 'Tabela bloqueada');
+  if (!TABELAS.has(tabela)) throw erro(404, 'Tabela não encontrada: ' + tabela);
+}
+
+function validarColuna(cols, col) {
+  if (!IDENT.test(col) || !cols.has(col)) {
+    throw erro(400, 'Coluna inválida: ' + col);
+  }
+}
+
+// Separa campos conhecidos (colunas) dos dinâmicos (vão para `dados` JSONB).
+function separar(cols, dados) {
+  const conhecidos = {};
+  const extras = {};
+  for (const [k, v] of Object.entries(dados || {})) {
+    if (k === 'dados' && v && typeof v === 'object') Object.assign(extras, v);
+    else if (cols.has(k)) conhecidos[k] = v;
+    else extras[k] = v;
+  }
+  if (Object.keys(extras).length && cols.has('dados')) conhecidos.dados = JSON.stringify(extras);
+  return conhecidos;
+}
+
+async function consultar(env, tabela, op) {
+  const cols = await colunas(env, tabela);
+  if (!cols.size) throw erro(502, 'Tabela sem colunas no banco: ' + tabela);
+  let selecao = '*';
+  if (op.columns && op.columns !== '*') {
+    const lista = String(op.columns).split(',').map((c) => c.trim()).filter(Boolean);
+    lista.forEach((c) => validarColuna(cols, c));
+    selecao = lista.join(', ');
+  }
+  const onde = [];
+  const params = [];
+  const add = (trecho, valor) => { params.push(valor); onde.push(trecho.replace('?', '$' + params.length)); };
+  for (const [col, val] of Object.entries(op.eq || {})) {
+    validarColuna(cols, col);
+    if (val === null) onde.push(col + ' is null');
+    else add(col + ' = ?', val);
+  }
+  if (op.ilike) {
+    validarColuna(cols, op.ilike.column);
+    add(op.ilike.column + ' ilike ?', op.ilike.value);
+  }
+  if (op.in && Array.isArray(op.in.values) && op.in.values.length) {
+    validarColuna(cols, op.in.column);
+    const marcas = op.in.values.map((v) => { params.push(v); return '$' + params.length; });
+    onde.push(op.in.column + ' in (' + marcas.join(', ') + ')');
+  }
+  // settings público nunca vaza chave com cara de segredo.
+  if (tabela === 'settings' && !op.admin) {
+    onde.push("key !~* '(secret|token|senha|password|api[_-]?key|chave)'");
+  }
+  let query = 'select ' + selecao + ' from ' + tabela;
+  if (onde.length) query += ' where ' + onde.join(' and ');
+  if (op.order) {
+    validarColuna(cols, op.order);
+    query += ' order by ' + op.order + (op.ascending === false ? ' desc' : ' asc');
+  }
+  const limite = Math.min(Math.max(parseInt(op.limit, 10) || 1000, 1), 5000);
+  query += ' limit ' + limite;
+  return sql(env, query, params);
+}
+
+async function inserir(env, tabela, dados) {
+  const cols = await colunas(env, tabela);
+  const linhas = Array.isArray(dados) ? dados : [dados];
+  const saida = [];
+  for (const linha of linhas) {
+    const campos = separar(cols, linha);
+    const nomes = Object.keys(campos);
+    if (!nomes.length) throw erro(400, 'Nada para inserir');
+    const marcas = nomes.map((_, i) => '$' + (i + 1));
+    const rows = await sql(env,
+      'insert into ' + tabela + ' (' + nomes.join(', ') + ') values (' + marcas.join(', ') + ') returning *',
+      nomes.map((n) => campos[n]));
+    saida.push(rows[0]);
+  }
+  return saida;
+}
+
+async function atualizar(env, tabela, dados, match) {
+  const cols = await colunas(env, tabela);
+  const campos = separar(cols, dados);
+  const nomes = Object.keys(campos);
+  const chaves = Object.keys(match || {});
+  if (!nomes.length) throw erro(400, 'Nada para atualizar');
+  if (!chaves.length) throw erro(400, 'Atualização sem filtro é proibida');
+  chaves.forEach((c) => validarColuna(cols, c));
+  const params = nomes.map((n) => campos[n]);
+  const sets = nomes.map((n, i) => n + ' = $' + (i + 1));
+  if (cols.has('updated_at') && !nomes.includes('updated_at')) sets.push('updated_at = now()');
+  const onde = chaves.map((c) => { params.push(match[c]); return c + ' = $' + params.length; });
+  return sql(env,
+    'update ' + tabela + ' set ' + sets.join(', ') + ' where ' + onde.join(' and ') + ' returning *',
+    params);
+}
+
+async function excluir(env, tabela, match) {
+  const cols = await colunas(env, tabela);
+  const chaves = Object.keys(match || {});
+  if (!chaves.length) throw erro(400, 'Exclusão sem filtro é proibida');
+  chaves.forEach((c) => validarColuna(cols, c));
+  const params = [];
+  const onde = chaves.map((c) => { params.push(match[c]); return c + ' = $' + params.length; });
+  return sql(env, 'delete from ' + tabela + ' where ' + onde.join(' and ') + ' returning *', params);
+}
+
+// =====================================================================
+// Configurar — padrão Renato (framework-renato/api/configurar.cjs).
+// Ele coloca cada chave na tela, uma por vez; o sistema guarda na tabela
+// `configurar` do projeto Neon DESTE projeto (motos), criptografada
+// AES-256-GCM, e usa internamente. Valor nunca volta para a tela,
+// nunca vai para o chat, nunca aparece em cartão de aprovação.
+//
+// Acesso: exige o token Admin (secret do servidor ou o ADMIN_TOKEN já
+// salvo na configurar). Sem nenhum token ainda, modo inicial libera
+// salvar as primeiras chaves e depois trava.
+// =====================================================================
+
+const CATALOGO = [
+  { letra: 'A', nome: 'ADMIN_TOKEN', segredo: true,
+    rotulo: 'Token do Admin — a senha que libera gravar dados neste projeto; fica guardado criptografado na tabela Configurar do banco Motos',
+    ondePegar: 'Você inventa um token forte (só você sabe) e cola aqui',
+    link: null },
+  { letra: 'B', nome: 'DATABASE_URL', segredo: true,
+    rotulo: 'Endereço do banco de dados Neon deste projeto (Motos); fica guardado criptografado na tabela Configurar',
+    ondePegar: 'Neon → projeto motos → Connect → copiar a connection string do banco neondb',
+    link: 'https://console.neon.tech' },
+  { letra: 'C', nome: 'NEON_API_KEY', segredo: true,
+    rotulo: 'Chave da conta Neon — serve para criar/alterar bancos e tabelas; fica guardada criptografada na tabela Configurar',
+    ondePegar: 'Neon → Account settings → API keys → Create new API key',
+    link: 'https://console.neon.tech' },
+  { letra: 'D', nome: 'CLOUDFLARE_API_TOKEN', segredo: true,
+    rotulo: 'Chave da conta Cloudflare — serve para publicar e gravar os segredos automaticamente; fica guardada criptografada na tabela Configurar',
+    ondePegar: 'Cloudflare → My Profile → API Tokens → Create Token → permissão Account → Workers Scripts: Edit',
+    link: 'https://dash.cloudflare.com/profile/api-tokens' },
+  { letra: 'E', nome: 'CLOUDFLARE_ACCOUNT_ID', segredo: false,
+    rotulo: 'Número da conta Cloudflare — não é senha, só identifica a conta; fica guardado na tabela Configurar',
+    ondePegar: 'Cloudflare → Workers & Pages → coluna da direita mostra o Account ID',
+    link: 'https://dash.cloudflare.com' },
+  { letra: 'F', nome: 'PASTA_BACKUP', segredo: false,
+    rotulo: 'Pasta de backup na sua máquina; fica guardada na tabela Configurar',
+    ondePegar: 'Caminho da pasta, ex.: C:\\Dados\\OneDrive\\Codigo\\MeuCodigo\\Motos\\Motos03\\_Bak',
+    link: null },
+];
+
+// Nomes antigos/alternativos -> nome padrão. A padronização mexe só no
+// NOME da linha na tabela configurar; o valor não é lido nem mostrado.
+const ALIASES = {
+  URL_DO_BANCO_DE_DADOS: 'DATABASE_URL',
+  URL_BANCO_DE_DADOS: 'DATABASE_URL',
+  BANCO_DE_DADOS_URL: 'DATABASE_URL',
+  BACKUPS: 'PASTA_BACKUP',
+  BACKUP: 'PASTA_BACKUP',
+  PASTA_DE_BACKUP: 'PASTA_BACKUP',
+  PASTA_BACKUPS: 'PASTA_BACKUP',
+  TOKEN_ADMIN: 'ADMIN_TOKEN',
+  CHAVE_NEON: 'NEON_API_KEY',
+  TOKEN_CLOUDFLARE: 'CLOUDFLARE_API_TOKEN',
+  CONTA_CLOUDFLARE: 'CLOUDFLARE_ACCOUNT_ID',
+};
+
+function padronizarNome(nome) {
+  const limpo = String(nome || '').trim().toUpperCase()
+    .replace(/[\s-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+  return ALIASES[limpo] || limpo;
+}
+
+// ---- criptografia AES-256-GCM (WebCrypto: Node 20+ e Worker) ----
+// Material da chave: CHAVE_INTERNA do servidor (preferido) ou o
+// ADMIN_TOKEN do servidor (secret). Sem nenhum dos dois, segredo não
+// é salvo em claro: a tela recebe erro claro pedindo o secret inicial.
+function materialChave(env) {
+  return env.CHAVE_INTERNA || env.CONFIG_SECRET || env.ADMIN_TOKEN || null;
+}
+async function chaveCrypto(material) {
+  if (!material) return null;
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(material));
+  return crypto.subtle.importKey('raw', hash, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+const paraB64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const deB64 = (texto) => Uint8Array.from(atob(texto), (c) => c.charCodeAt(0));
+
+async function criptografarCom(material, texto) {
+  const k = await chaveCrypto(material);
+  if (!k) throw erro(503, 'Servidor sem CHAVE_INTERNA nem ADMIN_TOKEN para criptografar; cadastre um desses segredos no Cloudflare (Workers & Pages → motos03-api → Settings → Variables and Secrets) e tente de novo');
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(texto));
+  return 'enc:v1:' + paraB64(iv) + ':' + paraB64(cifrado);
+}
+async function descriptografarCom(material, guardado) {
+  if (!guardado || !String(guardado).startsWith('enc:v1:')) return guardado; // valor antigo em claro
+  const k = await chaveCrypto(material);
+  if (!k) throw erro(503, 'Chave guardada criptografada, mas o servidor está sem CHAVE_INTERNA/ADMIN_TOKEN para abrir');
+  const partes = String(guardado).split(':');
+  try {
+    const claro = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: deB64(partes[2]) }, k, deB64(partes[3]));
+    return new TextDecoder().decode(claro);
+  } catch {
+    throw erro(503, 'Não consegui abrir uma chave criptografada da Configurar (CHAVE_INTERNA/ADMIN_TOKEN do servidor mudou?). Salve a chave de novo nesta tela.');
+  }
+}
+
+// ---- tabela configurar (adapta às colunas existentes) ----
+let cacheConfigurar = null;
+async function detectarConfigurar(env) {
+  const tabela = IDENT.test(env.CONFIGURAR_TABELA || '') ? env.CONFIGURAR_TABELA : 'configurar';
+  if (cacheConfigurar && cacheConfigurar.tabela === tabela) return cacheConfigurar;
+  await sql(env, 'create table if not exists ' + tabela +
+    ' (nome text primary key, valor text, letra text, onde text)', []);
+  const rows = await sql(env,
+    "select column_name from information_schema.columns where table_schema='public' and table_name=$1",
+    [tabela]);
+  const nomes = rows.map((r) => r.column_name);
+  const chave = ['nome', 'chave', 'key', 'item'].find((c) => nomes.includes(c));
+  const valor = ['valor', 'value', 'conteudo'].find((c) => nomes.includes(c));
+  if (!chave || !valor) throw erro(502, 'Tabela configurar sem colunas de nome/valor reconhecidas: ' + nomes.join(', '));
+  cacheConfigurar = {
+    tabela, chave, valor,
+    letra: nomes.includes('letra') ? 'letra' : null,
+    onde: ['onde', 'onde_pegar'].find((c) => nomes.includes(c)) || null,
+  };
+  return cacheConfigurar;
+}
+
+// Renomeia linhas antigas para o nome padrão (só nomes; valor intocado).
+// Se o nome padrão já existe, não mexe e reporta o conflito pelo nome.
+async function padronizarNomes(env) {
+  const c = await detectarConfigurar(env);
+  const rows = await sql(env, 'select ' + c.chave + ' as k from ' + c.tabela, []);
+  const existentes = new Set(rows.map((r) => r.k));
+  const renomeadas = [];
+  const conflitos = [];
+  for (const { k } of rows) {
+    const padrao = padronizarNome(k);
+    if (!padrao || padrao === k) continue;
+    if (existentes.has(padrao)) { conflitos.push({ de: k, para: padrao }); continue; }
+    const def = CATALOGO.find((d) => d.nome === padrao);
+    let query = 'update ' + c.tabela + ' set ' + c.chave + ' = $2';
+    const params = [k, padrao];
+    if (c.letra && def) { params.push(def.letra); query += ', ' + c.letra + ' = $' + params.length; }
+    query += ' where ' + c.chave + ' = $1';
+    await sql(env, query, params);
+    existentes.delete(k); existentes.add(padrao);
+    renomeadas.push({ de: k, para: padrao });
+  }
+  return { renomeadas, conflitos };
+}
+
+// Estado para a tela: nome + tem valor ou não. Valor nunca sai daqui.
+async function estadoConfigurar(env) {
+  const c = await detectarConfigurar(env);
+  const rows = await sql(env,
+    'select ' + c.chave + ' as k, (' + c.valor + " is not null and " + c.valor + " <> '') as tem from " + c.tabela, []);
+  const mapa = new Map();
+  for (const r of rows) mapa.set(padronizarNome(r.k), Boolean(r.tem));
+  return mapa;
+}
+
+// Valores para uso INTERNO apenas (aplicar nas plataformas, trava de
+// acesso). Nunca devolver isto numa resposta.
+async function valoresConfigurar(env) {
+  const c = await detectarConfigurar(env);
+  const rows = await sql(env, 'select ' + c.chave + ' as k, ' + c.valor + ' as v from ' + c.tabela, []);
+  const material = materialChave(env);
+  const saida = {};
+  for (const r of rows) {
+    if (!r.v) continue;
+    saida[padronizarNome(r.k)] = await descriptografarCom(material, r.v);
+  }
+  return saida;
+}
+
+async function salvarConfigurar(env, def, valorGuardado) {
+  const c = await detectarConfigurar(env);
+  const existe = await sql(env, 'select 1 as ok from ' + c.tabela + ' where ' + c.chave + ' = $1', [def.nome]);
+  if (existe.length) {
+    let query = 'update ' + c.tabela + ' set ' + c.valor + ' = $2';
+    const params = [def.nome, valorGuardado];
+    if (c.letra) { params.push(def.letra); query += ', ' + c.letra + ' = $' + params.length; }
+    if (c.onde) { params.push(def.ondePegar); query += ', ' + c.onde + ' = $' + params.length; }
+    await sql(env, query + ' where ' + c.chave + ' = $1', params);
+  } else {
+    const cols = [c.chave, c.valor];
+    const params = [def.nome, valorGuardado];
+    if (c.letra) { cols.push(c.letra); params.push(def.letra); }
+    if (c.onde) { cols.push(c.onde); params.push(def.ondePegar); }
+    const marcas = cols.map((_, i) => '$' + (i + 1));
+    await sql(env, 'insert into ' + c.tabela + ' (' + cols.join(', ') + ') values (' + marcas.join(', ') + ')', params);
+  }
+}
+
+async function exigirAcessoConfigurar(req, env) {
+  if (!env.DATABASE_URL) {
+    throw erro(503, 'A API ainda está sem DATABASE_URL no servidor (secret do Worker motos03-api). ' +
+      'Cadastre esse secret uma vez no Cloudflare (Workers & Pages → motos03-api → Settings → ' +
+      'Variables and Secrets → Add → Secret → DATABASE_URL, valor copiado do Neon → projeto motos → Connect). ' +
+      'Depois esta tela abre e o botão Aplicar grava o resto sozinho.');
+  }
+  const guardados = await valoresConfigurar(env).catch(() => ({}));
+  const token = env.ADMIN_TOKEN || guardados.ADMIN_TOKEN;
+  if (!token) return 'inicial'; // primeira vez: ainda sem token, libera e depois trava
+  const cab = req.headers.get('x-admin-token') ||
+    (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (cab !== token) throw erro(401, 'Token Admin ausente ou inválido. Digite o token do Admin (letra A) no campo do topo desta tela.');
+  return 'admin';
+}
+
+// Grava DATABASE_URL/ADMIN_TOKEN (e CHAVE_INTERNA, se o servidor tiver)
+// como secrets do Worker, usando o token Cloudflare guardado na
+// configurar. Token inválido/expirado -> erro claro, nada é gravado.
+async function aplicarConfigurar(env) {
+  const v = await valoresConfigurar(env);
+  const faltando = ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'DATABASE_URL', 'ADMIN_TOKEN']
+    .filter((n) => !v[n]);
+  if (faltando.length) {
+    throw erro(400, 'Faltam chaves na Configurar para aplicar: ' + faltando.join(', ') +
+      '. Salve cada uma na sua caixa, uma por vez, e clique em Aplicar de novo.');
+  }
+  const segredos = { DATABASE_URL: v.DATABASE_URL, ADMIN_TOKEN: v.ADMIN_TOKEN };
+  if (env.CHAVE_INTERNA) segredos.CHAVE_INTERNA = env.CHAVE_INTERNA;
+  const feitos = [];
+  for (const [nome, valor] of Object.entries(segredos)) {
+    let r;
+    try {
+      r = await fetch(
+        'https://api.cloudflare.com/client/v4/accounts/' + v.CLOUDFLARE_ACCOUNT_ID +
+        '/workers/scripts/' + WORKER_NOME + '/secrets',
+        { method: 'PUT',
+          headers: { Authorization: 'Bearer ' + v.CLOUDFLARE_API_TOKEN, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: nome, text: valor, type: 'secret_text' }) });
+    } catch (e) {
+      throw erro(502, 'Não consegui falar com o Cloudflare para gravar ' + nome + ': ' + e.message);
+    }
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok || dados.success === false) {
+      const msg = (dados.errors && dados.errors[0] && dados.errors[0].message) || ('Cloudflare HTTP ' + r.status);
+      throw erro(502, 'Cloudflare recusou gravar ' + nome + ': ' + msg +
+        '. Provavelmente o token da letra D) CLOUDFLARE_API_TOKEN está inválido ou expirado: ' +
+        'gere um novo (Cloudflare → My Profile → API Tokens → Create Token → Workers Scripts: Edit), ' +
+        'cole na caixa D), salve e clique em Aplicar de novo. Confira também a letra E) CLOUDFLARE_ACCOUNT_ID.');
+    }
+    feitos.push(nome);
+  }
+  // Se a criptografia estava amarrada no ADMIN_TOKEN antigo do servidor
+  // e o token novo é outro, regrava os segredos com a chave nova para a
+  // tela continuar abrindo depois que o secret novo entrar em vigor.
+  const materialAntigo = materialChave(env);
+  if (!env.CHAVE_INTERNA && materialAntigo && materialAntigo !== v.ADMIN_TOKEN) {
+    for (const def of CATALOGO.filter((d) => d.segredo && v[d.nome])) {
+      await salvarConfigurar(env, def, await criptografarCom(v.ADMIN_TOKEN, v[def.nome]));
+    }
+  }
+  return feitos;
+}
+
+async function tratarConfigurar(req, env, caminho) {
+  if (req.method === 'OPTIONS') return json(204, {});
+  const modo = await exigirAcessoConfigurar(req, env);
+  const padronizacao = await padronizarNomes(env);
+  if (req.method === 'GET' && caminho === '/api/configurar') {
+    const estado = await estadoConfigurar(env);
+    return json(200, {
+      modo, worker: WORKER_NOME, padronizacao,
+      chaves: CATALOGO.map((d) => ({
+        letra: d.letra, nome: d.nome, rotulo: d.rotulo, ondePegar: d.ondePegar,
+        link: d.link, segredo: d.segredo, configurada: Boolean(estado.get(d.nome)),
+      })),
+    });
+  }
+  if (req.method === 'POST' && caminho === '/api/configurar') {
+    const corpo = await req.json().catch(() => ({}));
+    const def = CATALOGO.find((d) => d.nome === padronizarNome(corpo.nome));
+    if (!def) return json(400, { erro: 'Chave desconhecida: ' + corpo.nome });
+    const valor = String(corpo.valor || '').trim();
+    if (!valor) return json(400, { erro: 'Cole o valor da chave ' + def.letra + ') ' + def.nome + ' antes de salvar' });
+    const guardado = def.segredo ? await criptografarCom(materialChave(env), valor) : valor;
+    await salvarConfigurar(env, def, guardado);
+    return json(200, { ok: true, nome: def.nome, configurada: true,
+      mensagem: def.letra + ') ' + def.nome + ' salva na tabela Configurar do banco Motos' +
+        (def.segredo ? ' (criptografada).' : '.') });
+  }
+  if (req.method === 'POST' && caminho === '/api/configurar/aplicar') {
+    const feitos = await aplicarConfigurar(env);
+    return json(200, { ok: true, aplicados: feitos,
+      mensagem: 'Segredos gravados no Cloudflare (' + feitos.join(', ') + '). A API já usa os valores novos.' });
+  }
+  return json(404, { erro: 'Rota não encontrada: ' + caminho });
+}
+
+async function tratar(req, env) {
+  const url = new URL(req.url);
+  const caminho = url.pathname.replace(/\/+$/, '') || '/';
+  try {
+    if (req.method === 'OPTIONS') return json(204, {});
+    if (caminho === '/api/versao') return json(200, { versao: VERSAO, servico: 'motos03-api' });
+    if (caminho === '/api/health') {
+      let banco = 'sem DATABASE_URL';
+      if (env.DATABASE_URL) {
+        try { await sql(env, 'select 1 as ok', []); banco = 'neon conectado'; }
+        catch (e) { banco = 'erro: ' + e.message; }
+      }
+      return json(200, { ok: true, versao: VERSAO, database: banco, escrita: env.ADMIN_TOKEN ? 'com token Admin' : 'desligada (sem ADMIN_TOKEN)' });
+    }
+    if (caminho.startsWith('/api/configurar')) return await tratarConfigurar(req, env, caminho);
+
+    const mDados = caminho.match(/^\/api\/dados\/([a-z_][a-z0-9_]*)$/);
+    const mInvoke = caminho.match(/^\/api\/invoke\/([a-z0-9-]+)$/);
+
+    if (mInvoke) {
+      // Edge Functions do Supabase viram rotas aqui uma a uma (ver MIGRACAO-NEON.md).
+      return json(501, { erro: 'Função ainda não migrada para a API Neon: ' + mInvoke[1] });
+    }
+    if (!mDados) return json(404, { erro: 'Rota não encontrada: ' + caminho });
+
+    const tabela = mDados[1];
+    validarTabela(tabela);
+    const corpo = req.method === 'GET' ? {} : await req.json().catch(() => ({}));
+
+    if (req.method === 'GET' || corpo.acao === 'select') {
+      const admin = ehAdmin(req, env);
+      if (!PUBLICAS.has(tabela) && !admin) {
+        throw erro(401, 'Leitura desta tabela exige token Admin');
+      }
+      const op = Object.assign({}, corpo, { admin });
+      if (req.method === 'GET') {
+        op.eq = {};
+        for (const [k, v] of url.searchParams.entries()) {
+          if (k === 'ordem') op.order = v;
+          else if (k === 'limite') op.limit = v;
+          else if (k === 'colunas') op.columns = v;
+          else op.eq[k] = v;
+        }
+      }
+      const rows = await consultar(env, tabela, op);
+      return json(200, corpo.maybeSingle ? (rows[0] || null) : rows);
+    }
+
+    exigirAdmin(req, env);
+    if (corpo.acao === 'insert') return json(200, await inserir(env, tabela, corpo.dados));
+    if (corpo.acao === 'update') return json(200, await atualizar(env, tabela, corpo.dados, corpo.match));
+    if (corpo.acao === 'delete') return json(200, await excluir(env, tabela, corpo.match));
+    return json(400, { erro: 'Ação inválida. Use select, insert, update ou delete.' });
+  } catch (e) {
+    return json(e.status || 500, { erro: e.message || 'Erro interno' });
+  }
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { tratar, VERSAO, TABELAS, PUBLICAS,
+    _teste: { CATALOGO, padronizarNome, criptografarCom, descriptografarCom } };
+}

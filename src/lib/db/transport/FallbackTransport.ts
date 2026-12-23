@@ -1,6 +1,10 @@
 import type { IDataTransport } from './IDataTransport';
 import { SupabaseTransport } from './SupabaseTransport';
 import { RestTransport } from './RestTransport';
+import { NeonTransport } from './NeonTransport';
+
+/** Backend de dados: 'neon' usa a API nova; qualquer outro valor mantém Supabase. */
+export const DATA_BACKEND = (import.meta.env.VITE_DATA_BACKEND as string) || 'supabase';
 
 /**
  * Transporte robusto que tenta o supabase-js primeiro (com headers corretos),
@@ -10,8 +14,10 @@ import { RestTransport } from './RestTransport';
 export class FallbackTransport implements IDataTransport {
   private primary = new SupabaseTransport();
   private fallback = new RestTransport();
+  private neon = DATA_BACKEND === 'neon' ? new NeonTransport() : null;
 
   private async tryBoth<T>(fn: (t: IDataTransport) => Promise<T>): Promise<T> {
+    if (this.neon) return fn(this.neon);
     try {
       return await fn(this.primary);
     } catch (err) {
@@ -51,6 +57,7 @@ export class FallbackTransport implements IDataTransport {
     // primário e, em QUALQUER falha, repetimos via fetch com os headers do
     // gateway. O erro que realmente importa é o do transporte que chegou ao
     // servidor (mensagem real da função).
+    if (this.neon) return this.neon.invoke(functionName, body);
     try {
       return await this.primary.invoke(functionName, body);
     } catch (primaryErr) {

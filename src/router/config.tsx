@@ -34,6 +34,7 @@ import AdminDatabase from "../pages/admin/database/page";
 import AdminBackup from "../pages/admin/backup/page";
 import AdminDeploy from "../pages/admin/deploy/page";
 import AdminSettings from "../pages/admin/settings/page";
+import AdminConfiguracoes from "../pages/admin/configuracoes/page";
 import AdminFinance from "../pages/admin/finance/page";
 import AdminCoupons from "../pages/admin/coupons/page";
 import AdminPromotions from "../pages/admin/promotions/page";
@@ -289,6 +290,10 @@ const routes: RouteObject[] = [
   {
     path: "/admin/settings",
     element: <AdminGuard><AdminSettings /></AdminGuard>,
+  },
+  {
+    path: "/admin/configuracoes",
+    element: <AdminGuard><AdminConfiguracoes /></AdminGuard>,
   },
   {
     path: "*",

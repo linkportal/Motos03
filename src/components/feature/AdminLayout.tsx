@@ -143,6 +143,7 @@ const navGroups: NavGroup[] = [
       { to: '/admin/backup', label: 'Backup e Restauração', icon: 'ri-download-cloud-2-line' },
       { to: '/admin/deploy', label: 'Deploy / Publicar', icon: 'ri-rocket-2-line' },
       { to: '/admin/settings', label: 'Configurações', icon: 'ri-settings-3-line' },
+      { to: '/admin/configuracoes', label: 'Chaves e Configurações', icon: 'ri-key-2-line' },
     ],
   },
 ];

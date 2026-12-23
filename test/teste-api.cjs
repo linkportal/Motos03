@@ -1,0 +1,187 @@
+// Testes da API Motos03 0.2.0 (api/core.cjs).
+// - Unitários: sempre rodam, sem banco.
+// - Integração: só com DATABASE_URL no ambiente (projeto Neon motos,
+//   connection string só em memória — nunca impressa nem salva).
+//   * tabela configurar REAL: lista estado (sem valores), padroniza
+//     nomes e tenta Aplicar (token Cloudflare inválido => erro claro;
+//     se um dia estiver válido, grava os secrets — é o comportamento
+//     desejado). Nenhum valor de chave é impresso.
+//   * tabela temporária configurar_teste_motos03: fluxo completo de
+//     salvar uma por vez criptografado + aplicar com Cloudflare mock;
+//     apagada no fim.
+'use strict';
+const assert = require('assert');
+const { tratar, VERSAO, _teste } = require('../api/core.cjs');
+const { padronizarNome, criptografarCom, descriptografarCom, CATALOGO } = _teste;
+
+const req = (metodo, caminho, corpo, token) => new Request('http://localhost' + caminho, {
+  method: metodo,
+  headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Admin-Token': token } : {}) },
+  body: corpo ? JSON.stringify(corpo) : undefined,
+});
+
+async function unitarios() {
+  assert.strictEqual(VERSAO, '0.2.0');
+  assert.strictEqual(CATALOGO.length, 6);
+  assert.strictEqual(CATALOGO.map((c) => c.letra).join(''), 'ABCDEF');
+
+  // Padronização de nomes (espaço, caixa, apelidos antigos)
+  assert.strictEqual(padronizarNome('URL_DO_BANCO_DE_DADOS'), 'DATABASE_URL');
+  assert.strictEqual(padronizarNome('Backups'), 'PASTA_BACKUP');
+  assert.strictEqual(padronizarNome(' ADMIN_TOKEN '), 'ADMIN_TOKEN');
+  assert.strictEqual(padronizarNome('pasta de backup'), 'PASTA_BACKUP');
+  assert.strictEqual(padronizarNome('DATABASE_URL'), 'DATABASE_URL');
+
+  // Criptografia AES-256-GCM: ida e volta, sem vazar, chave errada falha
+  const cifrado = await criptografarCom('material-de-teste', 'valor-secreto-de-teste');
+  assert.ok(cifrado.startsWith('enc:v1:'));
+  assert.ok(!cifrado.includes('valor-secreto'));
+  assert.strictEqual(await descriptografarCom('material-de-teste', cifrado), 'valor-secreto-de-teste');
+  await assert.rejects(descriptografarCom('outro-material', cifrado), /não consegui abrir/i);
+  assert.strictEqual(await descriptografarCom('x', 'valor-antigo-em-claro'), 'valor-antigo-em-claro');
+  await assert.rejects(criptografarCom(null, 'x'), /CHAVE_INTERNA/);
+
+  // Sem DATABASE_URL: configurar responde 503 claro; versao/health ok
+  let r = await tratar(req('GET', '/api/versao'), {});
+  assert.deepStrictEqual(await r.json(), { versao: '0.2.0', servico: 'motos03-api' });
+  r = await tratar(req('GET', '/api/configurar'), {});
+  assert.strictEqual(r.status, 503);
+  assert.ok((await r.json()).erro.includes('DATABASE_URL'));
+  r = await tratar(req('GET', '/api/dados/configurar'), {});
+  assert.strictEqual(r.status, 403, 'configurar bloqueada na API genérica');
+  console.log('OK unitários: versão, catálogo A–F, padronização, criptografia, 503/403.');
+}
+
+async function integracao() {
+  const databaseUrl = process.env.DATABASE_URL;
+  const host = new URL(databaseUrl).host;
+  const sqlDireto = async (query, params) => {
+    const r = await fetch('https://' + host + '/sql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Neon-Connection-String': databaseUrl },
+      body: JSON.stringify({ query, params: params || [] }),
+    });
+    const d = await r.json().catch(() => null);
+    if (!r.ok) throw new Error((d && d.message) || ('Neon HTTP ' + r.status));
+    return d.rows || [];
+  };
+
+  // ---- tabela configurar REAL (só nomes/estado; valores nunca impressos)
+  const envReal = { DATABASE_URL: databaseUrl, ADMIN_TOKEN: 'token-admin-de-teste-local' };
+  let r = await tratar(req('GET', '/api/health'), envReal);
+  let d = await r.json();
+  assert.strictEqual(d.database, 'neon conectado', JSON.stringify(d));
+
+  r = await tratar(req('GET', '/api/configurar'), envReal);
+  assert.strictEqual(r.status, 401, 'sem token trava');
+  r = await tratar(req('GET', '/api/configurar', null, 'token-admin-de-teste-local'), envReal);
+  d = await r.json();
+  assert.strictEqual(r.status, 200, JSON.stringify(d));
+  assert.strictEqual(d.chaves.length, 6);
+  assert.ok(d.chaves.every((c) => !('valor' in c)), 'valor nunca volta');
+  console.log('configurar real: ' + d.chaves.map((c) =>
+    c.letra + ') ' + c.nome + '=' + (c.configurada ? 'configurada' : 'NÃO')).join(' | '));
+  console.log('padronização de nomes: ' + JSON.stringify(d.padronizacao));
+
+  // Aplicar real: token Cloudflare guardado está inválido => erro claro.
+  // (Se um dia estiver válido, grava os secrets e responde 200.)
+  r = await tratar(req('POST', '/api/configurar/aplicar', {}, 'token-admin-de-teste-local'), envReal);
+  d = await r.json();
+  if (r.status === 200) {
+    console.log('aplicar real: OK, secrets gravados: ' + d.aplicados.join(', '));
+  } else {
+    assert.strictEqual(r.status, 502, JSON.stringify(d));
+    assert.ok(/Cloudflare recusou|Faltam chaves/.test(d.erro), d.erro);
+    assert.ok(!/postgres(ql)?:\/\//.test(d.erro), 'erro não vaza valor');
+    console.log('aplicar real: erro claro como esperado -> ' + d.erro.slice(0, 160) + '…');
+  }
+
+  // Leitura pública de catálogo (tabela ainda vazia até a importação)
+  r = await tratar(req('GET', '/api/dados/product_items'), envReal);
+  assert.strictEqual(r.status, 200);
+  assert.ok(Array.isArray(await r.json()));
+
+  // ---- tabela temporária: fluxo completo com Cloudflare mock
+  const tabelaTeste = 'configurar_teste_motos03';
+  await sqlDireto('drop table if exists ' + tabelaTeste, []);
+  const fetchReal = global.fetch;
+  const chamadasCf = [];
+  global.fetch = async (url, op) => {
+    if (String(url).includes('api.cloudflare.com')) {
+      chamadasCf.push(String(url));
+      if (op.headers.Authorization.includes('token-invalido')) {
+        return { ok: false, status: 401, json: async () => ({ success: false, errors: [{ message: 'Invalid API Token' }] }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true }) };
+    }
+    return fetchReal(url, op);
+  };
+  try {
+    const env = { DATABASE_URL: databaseUrl, ADMIN_TOKEN: 'token-admin-de-teste-local',
+      CHAVE_INTERNA: 'chave-interna-de-teste', CONFIGURAR_TABELA: tabelaTeste };
+    // Semeia nomes antigos (com espaço e apelidos) como os do Renato.
+    await tratar(req('GET', '/api/configurar', null, 'token-admin-de-teste-local'), env); // cria tabela
+    await sqlDireto('insert into ' + tabelaTeste + ' (nome, valor) values ($1,$2),($3,$4),($5,$6)',
+      ['URL_DO_BANCO_DE_DADOS', 'postgresql://exemplo-teste', 'Backups', 'C:\\Bak', ' ADMIN_TOKEN ', 'token-antigo']);
+
+    r = await tratar(req('GET', '/api/configurar', null, 'token-admin-de-teste-local'), env);
+    d = await r.json();
+    assert.strictEqual(r.status, 200, JSON.stringify(d));
+    assert.strictEqual(d.padronizacao.renomeadas.length, 3, JSON.stringify(d.padronizacao));
+    const estado = Object.fromEntries(d.chaves.map((c) => [c.nome, c.configurada]));
+    assert.ok(estado.DATABASE_URL && estado.PASTA_BACKUP && estado.ADMIN_TOKEN,
+      'nomes antigos reconhecidos: ' + JSON.stringify(estado));
+    assert.ok(!JSON.stringify(d).includes('postgresql://'), 'valor não vaza na lista');
+
+    // Salvar uma por vez: segredo criptografado, não-segredo em claro
+    for (const [nome, valor] of [
+      ['ADMIN_TOKEN', 'token-admin-novo-teste'],
+      ['DATABASE_URL', 'postgresql://banco-teste'],
+      ['CLOUDFLARE_API_TOKEN', 'cf-token-valido-teste'],
+      ['CLOUDFLARE_ACCOUNT_ID', 'conta-teste-123'],
+    ]) {
+      r = await tratar(req('POST', '/api/configurar', { nome, valor }, 'token-admin-de-teste-local'), env);
+      assert.strictEqual(r.status, 200, nome + ' ' + JSON.stringify(await r.clone().json().catch(() => ({}))));
+    }
+    const guardados = await sqlDireto('select nome, valor from ' + tabelaTeste, []);
+    const porNome = Object.fromEntries(guardados.map((g) => [g.nome, g.valor]));
+    assert.ok(porNome.DATABASE_URL.startsWith('enc:v1:') && !porNome.DATABASE_URL.includes('banco-teste'),
+      'DATABASE_URL criptografado no banco');
+    assert.strictEqual(porNome.CLOUDFLARE_ACCOUNT_ID, 'conta-teste-123');
+    assert.strictEqual(porNome.PASTA_BACKUP, 'C:\\Bak', 'valor antigo preservado na renomeação');
+
+    // Erros claros
+    r = await tratar(req('POST', '/api/configurar', { nome: 'XYZ', valor: '1' }, 'token-admin-de-teste-local'), env);
+    assert.strictEqual(r.status, 400);
+    r = await tratar(req('POST', '/api/configurar', { nome: 'NEON_API_KEY', valor: ' ' }, 'token-admin-de-teste-local'), env);
+    assert.strictEqual(r.status, 400);
+
+    // Aplicar (mock): grava DATABASE_URL, ADMIN_TOKEN e CHAVE_INTERNA
+    r = await tratar(req('POST', '/api/configurar/aplicar', {}, 'token-admin-de-teste-local'), env);
+    d = await r.json();
+    assert.strictEqual(r.status, 200, JSON.stringify(d));
+    assert.deepStrictEqual(d.aplicados, ['DATABASE_URL', 'ADMIN_TOKEN', 'CHAVE_INTERNA']);
+    assert.ok(chamadasCf[0].includes('/accounts/conta-teste-123/workers/scripts/motos03-api/secrets'));
+
+    // Token Cloudflare inválido: erro fixo e claro, sem vazar valor
+    await tratar(req('POST', '/api/configurar',
+      { nome: 'CLOUDFLARE_API_TOKEN', valor: 'token-invalido' }, 'token-admin-de-teste-local'), env);
+    r = await tratar(req('POST', '/api/configurar/aplicar', {}, 'token-admin-de-teste-local'), env);
+    d = await r.json();
+    assert.strictEqual(r.status, 502);
+    assert.ok(d.erro.includes('Invalid API Token') && d.erro.includes('letra D)'), d.erro);
+    assert.ok(!d.erro.includes('postgresql://'));
+    console.log('OK integração tabela temporária: renomear, salvar criptografado, aplicar (mock), erro claro.');
+  } finally {
+    global.fetch = fetchReal;
+    await sqlDireto('drop table if exists ' + tabelaTeste, []);
+  }
+  console.log('OK integração banco motos real (configurar sem valores, health, catálogo).');
+}
+
+(async () => {
+  await unitarios();
+  if (process.env.DATABASE_URL) await integracao();
+  else console.log('(sem DATABASE_URL: integração pulada)');
+  console.log('TODOS OS TESTES DA API PASSARAM');
+})().catch((e) => { console.error('FALHOU:', e.message); process.exit(1); });
