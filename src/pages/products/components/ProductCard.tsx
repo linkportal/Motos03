@@ -4,6 +4,7 @@ import type { MotorcycleProduct } from '@/types/product';
 import { useCart } from '@/hooks/useCart';
 import { useBrand } from '@/hooks/useBrand';
 import { excerpt } from '@/utils/text';
+import { formatPrice, hasDiscount, discountPercent as discountPercentOf } from '@/utils/price';
 
 interface ProductCardProps {
   motorcycle: MotorcycleProduct;
@@ -26,9 +27,7 @@ export default function ProductCard({ motorcycle }: ProductCardProps) {
   const displayImage = gallery[hoverImage] || coverImage;
   const summary = excerpt(motorcycle.description, 110);
 
-  const discountPercent = motorcycle.originalPrice
-    ? Math.round((1 - motorcycle.price / motorcycle.originalPrice) * 100)
-    : 0;
+  const discountPercent = discountPercentOf(motorcycle.price, motorcycle.originalPrice);
 
   const hasMotoSpecs = motorcycle.autonomy > 0;
 
@@ -114,11 +113,11 @@ export default function ProductCard({ motorcycle }: ProductCardProps) {
 
           <div className="flex items-center gap-2 mb-3">
             <span className="font-heading font-bold text-lg text-foreground-900 whitespace-nowrap">
-              R$ {motorcycle.price.toLocaleString('pt-BR')}
+              R$ {formatPrice(motorcycle.price)}
             </span>
-            {motorcycle.originalPrice && (
+            {hasDiscount(motorcycle.price, motorcycle.originalPrice) && (
               <span className="text-xs text-foreground-400 line-through whitespace-nowrap">
-                R$ {motorcycle.originalPrice.toLocaleString('pt-BR')}
+                R$ {formatPrice(motorcycle.originalPrice)}
               </span>
             )}
           </div>

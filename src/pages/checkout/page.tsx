@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { formatPrice } from '@/utils/price';
 import { Link, useNavigate } from 'react-router-dom';
 import Navbar from '@/components/feature/Navbar';
 import Footer from '@/components/feature/Footer';
@@ -988,7 +989,7 @@ export default function Checkout() {
                         <p className="text-xs font-medium text-foreground-800 truncate">{item.motorcycle.name}</p>
                         <p className="text-[10px] text-foreground-400">Qtd: {item.quantity}</p>
                         <p className="text-xs font-semibold text-foreground-700 whitespace-nowrap">
-                          R$ {(item.motorcycle.price * item.quantity).toLocaleString('pt-BR')}
+                          R$ {formatPrice((item.motorcycle.price * item.quantity))}
                         </p>
                       </div>
                     </div>
@@ -999,7 +1000,7 @@ export default function Checkout() {
                   <div className="flex justify-between items-center">
                     <span className="text-xs text-foreground-500">Subtotal ({totalItems} itens)</span>
                     <span className="text-xs font-semibold text-foreground-800">
-                      R$ {subtotal.toLocaleString('pt-BR')}
+                      R$ {formatPrice(subtotal)}
                     </span>
                   </div>
                   <div>
@@ -1026,7 +1027,7 @@ export default function Checkout() {
                   <div className="flex justify-between items-center">
                     <span className="text-sm font-heading font-bold text-foreground-900">Total</span>
                     <span className="text-lg font-heading font-bold text-foreground-900 whitespace-nowrap">
-                      R$ {total.toLocaleString('pt-BR')}
+                      R$ {formatPrice(total)}
                     </span>
                   </div>
                 </div>

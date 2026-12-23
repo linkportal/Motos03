@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useSettings } from '@/hooks/useSettings';
 import { useBrand } from '@/hooks/useBrand';
 import { useStoreProfile } from '@/hooks/useStoreProfile';
@@ -74,10 +75,13 @@ export default function Footer() {
           <div>
             <h4 className="font-heading font-semibold text-background-50 mb-4 text-sm">Links Rápidos</h4>
             <div className="flex flex-col gap-2">
-              {['Todos os Modelos', 'Ofertas Especiais', 'Sobre Nós'].map((item) => (
-                <a key={item} href="#" className="text-sm text-background-400 hover:text-background-100 transition-colors whitespace-nowrap">
-                  {item}
-                </a>
+              {[
+                { label: 'Todos os Modelos', to: '/produtos' },
+                { label: 'Ofertas Especiais', to: '/ofertas' },
+              ].map((item) => (
+                <Link key={item.label} to={item.to} className="text-sm text-background-400 hover:text-background-100 transition-colors whitespace-nowrap">
+                  {item.label}
+                </Link>
               ))}
             </div>
           </div>
@@ -86,9 +90,9 @@ export default function Footer() {
             <h4 className="font-heading font-semibold text-background-50 mb-4 text-sm">Categorias</h4>
             <div className="flex flex-col gap-2">
               {footerCategories.map((item) => (
-                <a key={item} href="#" className="text-sm text-background-400 hover:text-background-100 transition-colors whitespace-nowrap">
+                <Link key={item} to="/produtos" className="text-sm text-background-400 hover:text-background-100 transition-colors whitespace-nowrap">
                   {item}
-                </a>
+                </Link>
               ))}
             </div>
           </div>

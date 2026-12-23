@@ -59,6 +59,10 @@ const routes: RouteObject[] = [
     element: <Home />,
   },
   {
+    path: "/ofertas",
+    element: <Navigate to="/#ofertas" replace />,
+  },
+  {
     path: "/produtos",
     element: <Products />,
   },

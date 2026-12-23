@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
 import Navbar from '@/components/feature/Navbar';
 import Footer from '@/components/feature/Footer';
 import { useBrand } from '@/hooks/useBrand';
@@ -43,6 +44,16 @@ function MotoHome() {
 
 export default function Home() {
   const { isCalcados, isBike, isJoias, isEroticos, isImoveis, isEmpilhadeiras } = useBrand();
+  const location = useLocation();
+
+  // Chegando por /ofertas (redireciona para /#ofertas), rola até a seção.
+  useEffect(() => {
+    if (location.hash !== '#ofertas') return;
+    const timer = window.setTimeout(() => {
+      document.getElementById('ofertas')?.scrollIntoView({ behavior: 'smooth' });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [location.hash]);
 
   let vitrine: ReactNode;
   if (isCalcados) vitrine = <ShoeHome />;

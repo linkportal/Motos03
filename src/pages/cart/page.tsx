@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { formatPrice } from '@/utils/price';
 import { Link } from 'react-router-dom';
 import Navbar from '@/components/feature/Navbar';
 import Footer from '@/components/feature/Footer';
@@ -125,7 +126,7 @@ export default function Cart() {
 
                         <div className="flex items-center gap-4">
                           <span className="font-heading font-bold text-foreground-900 whitespace-nowrap">
-                            R$ {(item.motorcycle.price * item.quantity).toLocaleString('pt-BR')}
+                            R$ {formatPrice((item.motorcycle.price * item.quantity))}
                           </span>
                           <button
                             onClick={() => removeItem(item.motorcycle.id)}
@@ -151,7 +152,7 @@ export default function Cart() {
                   <div className="flex justify-between items-center">
                     <span className="text-xs text-foreground-500">Subtotal</span>
                     <span className="text-xs font-semibold text-foreground-800">
-                      R$ {subtotal.toLocaleString('pt-BR')}
+                      R$ {formatPrice(subtotal)}
                     </span>
                   </div>
                   <div className="flex justify-between items-center">
@@ -166,7 +167,7 @@ export default function Cart() {
                   <div className="flex justify-between items-center">
                     <span className="text-sm font-heading font-bold text-foreground-900">Total</span>
                     <span className="text-lg font-heading font-bold text-foreground-900 whitespace-nowrap">
-                      R$ {subtotal.toLocaleString('pt-BR')}
+                      R$ {formatPrice(subtotal)}
                     </span>
                   </div>
                   <p className="text-[10px] text-foreground-400 mt-1">em até 12x sem juros</p>

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { formatPrice, hasDiscount, discountPercent as discountPercentOf } from '@/utils/price';
 import { Link, useNavigate } from 'react-router-dom';
 import { useProducts, useCategories } from '@/hooks/useProducts';
 import { useBrand } from '@/hooks/useBrand';
@@ -6,9 +7,7 @@ import StoreHeroMedia from '@/components/feature/StoreHeroMedia';
 import type { MotorcycleProduct } from '@/types/product';
 
 function JewelCard({ jewel }: { jewel: MotorcycleProduct }) {
-  const discountPercent = jewel.originalPrice
-    ? Math.round(((jewel.originalPrice - jewel.price) / jewel.originalPrice) * 100)
-    : 0;
+  const discountPercent = discountPercentOf(jewel.price, jewel.originalPrice);
 
   return (
     <Link
@@ -37,13 +36,13 @@ function JewelCard({ jewel }: { jewel: MotorcycleProduct }) {
         <span className="text-xs text-accent-500 font-semibold uppercase tracking-wide">{jewel.category}</span>
         <h3 className="font-heading font-semibold text-foreground-900 text-base mb-2">{jewel.name}</h3>
         <div className="flex items-center gap-2 mb-3">
-          {jewel.originalPrice && (
+          {hasDiscount(jewel.price, jewel.originalPrice) && (
             <span className="text-xs text-foreground-400 line-through">
-              R$ {jewel.originalPrice.toLocaleString('pt-BR')}
+              R$ {formatPrice(jewel.originalPrice)}
             </span>
           )}
           <span className="text-lg font-heading font-bold text-primary-600">
-            R$ {jewel.price.toLocaleString('pt-BR')}
+            R$ {formatPrice(jewel.price)}
           </span>
         </div>
         <div className="flex items-center gap-1.5 mb-3">

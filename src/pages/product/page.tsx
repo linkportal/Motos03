@@ -11,6 +11,7 @@ import { useProductVariants } from '@/hooks/useProductVariants';
 import { useCart } from '@/hooks/useCart';
 import { useBrand } from '@/hooks/useBrand';
 import { trackViewContent } from '@/lib/tracking';
+import { formatPrice, hasDiscount, discountPercent as discountPercentOf } from '@/utils/price';
 
 export default function ProductDetail() {
   const { id } = useParams<{ id: string }>();
@@ -85,9 +86,7 @@ export default function ProductDetail() {
     );
   }
 
-  const discountPercent = motorcycle.originalPrice
-    ? Math.round((1 - effectivePrice / motorcycle.originalPrice) * 100)
-    : 0;
+  const discountPercent = discountPercentOf(effectivePrice, motorcycle.originalPrice);
 
   const galleryImages = motorcycle.images?.length
     ? motorcycle.images
@@ -169,12 +168,12 @@ export default function ProductDetail() {
 
               <div className="flex items-baseline gap-3 mb-6">
                 <span className="font-heading font-bold text-3xl text-foreground-900 whitespace-nowrap">
-                  R$ {effectivePrice.toLocaleString('pt-BR')}
+                  R$ {formatPrice(effectivePrice)}
                 </span>
-                {motorcycle.originalPrice && (
+                {hasDiscount(effectivePrice, motorcycle.originalPrice) && (
                   <>
                     <span className="text-sm text-foreground-400 line-through whitespace-nowrap">
-                      R$ {motorcycle.originalPrice.toLocaleString('pt-BR')}
+                      R$ {formatPrice(motorcycle.originalPrice)}
                     </span>
                     <span className="px-2.5 py-0.5 bg-primary-100 text-primary-700 text-xs font-bold rounded-full whitespace-nowrap">
                       -{discountPercent}%

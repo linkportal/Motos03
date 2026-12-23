@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { formatPrice, hasDiscount, discountPercent as discountPercentOf } from '@/utils/price';
 import { Link, useNavigate } from 'react-router-dom';
 import { useProducts, useCategories } from '@/hooks/useProducts';
 import { useBrand } from '@/hooks/useBrand';
@@ -6,9 +7,7 @@ import StoreHeroMedia from '@/components/feature/StoreHeroMedia';
 import type { MotorcycleProduct } from '@/types/product';
 
 function ShoeCard({ shoe }: { shoe: MotorcycleProduct }) {
-  const discountPercent = shoe.originalPrice
-    ? Math.round(((shoe.originalPrice - shoe.price) / shoe.originalPrice) * 100)
-    : 0;
+  const discountPercent = discountPercentOf(shoe.price, shoe.originalPrice);
 
   return (
     <Link
@@ -37,13 +36,13 @@ function ShoeCard({ shoe }: { shoe: MotorcycleProduct }) {
         <span className="text-xs text-foreground-500 font-medium">{shoe.category}</span>
         <h3 className="font-heading font-semibold text-foreground-900 text-base mb-2">{shoe.name}</h3>
         <div className="flex items-center gap-2 mb-3">
-          {shoe.originalPrice && (
+          {hasDiscount(shoe.price, shoe.originalPrice) && (
             <span className="text-xs text-foreground-400 line-through">
-              R$ {shoe.originalPrice.toLocaleString('pt-BR')}
+              R$ {formatPrice(shoe.originalPrice)}
             </span>
           )}
           <span className="text-lg font-heading font-bold text-primary-600">
-            R$ {shoe.price.toLocaleString('pt-BR')}
+            R$ {formatPrice(shoe.price)}
           </span>
         </div>
         <div className="flex items-center gap-2">

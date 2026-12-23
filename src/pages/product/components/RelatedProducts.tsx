@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { formatPrice } from '@/utils/price';
 import type { MotorcycleProduct } from '@/types/product';
 
 interface RelatedProductsProps {
@@ -44,7 +45,7 @@ export default function RelatedProducts({ currentId, motorcycles }: RelatedProdu
                 <p className="text-[10px] text-foreground-400 uppercase mb-0.5">{moto.brand}</p>
                 <h4 className="font-heading font-semibold text-foreground-900 text-xs mb-1.5 line-clamp-1">{moto.name}</h4>
                 <span className="font-heading font-bold text-sm text-foreground-900 whitespace-nowrap">
-                  R$ {moto.price.toLocaleString('pt-BR')}
+                  R$ {formatPrice(moto.price)}
                 </span>
               </div>
             </Link>

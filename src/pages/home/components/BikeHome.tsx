@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { formatPrice, hasDiscount, discountPercent as discountPercentOf } from '@/utils/price';
 import { Link, useNavigate } from 'react-router-dom';
 import { useProducts, useCategories } from '@/hooks/useProducts';
 import { useBrand } from '@/hooks/useBrand';
@@ -6,9 +7,7 @@ import StoreHeroMedia from '@/components/feature/StoreHeroMedia';
 import type { MotorcycleProduct } from '@/types/product';
 
 function BikeCard({ bike }: { bike: MotorcycleProduct }) {
-  const discountPercent = bike.originalPrice
-    ? Math.round(((bike.originalPrice - bike.price) / bike.originalPrice) * 100)
-    : 0;
+  const discountPercent = discountPercentOf(bike.price, bike.originalPrice);
 
   return (
     <Link
@@ -37,13 +36,13 @@ function BikeCard({ bike }: { bike: MotorcycleProduct }) {
         <span className="text-xs text-foreground-500 font-medium">{bike.category}</span>
         <h3 className="font-heading font-semibold text-foreground-900 text-base mb-2">{bike.name}</h3>
         <div className="flex items-center gap-2 mb-3">
-          {bike.originalPrice && (
+          {hasDiscount(bike.price, bike.originalPrice) && (
             <span className="text-xs text-foreground-400 line-through">
-              R$ {bike.originalPrice.toLocaleString('pt-BR')}
+              R$ {formatPrice(bike.originalPrice)}
             </span>
           )}
           <span className="text-lg font-heading font-bold text-primary-600">
-            R$ {bike.price.toLocaleString('pt-BR')}
+            R$ {formatPrice(bike.price)}
           </span>
         </div>
         <div className="flex items-center gap-1.5 mb-3 flex-wrap">
