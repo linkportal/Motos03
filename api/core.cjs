@@ -14,7 +14,7 @@
 //                                  secrets do Worker via API Cloudflare)
 'use strict';
 
-const VERSAO = '0.2.1';
+const VERSAO = '0.3.0';
 const WORKER_NOME = 'motos03-api';
 
 // Tabelas do banco `motos` (db/schema-neon.sql). Fora da lista = 404.
@@ -42,7 +42,7 @@ function json(status, corpo) {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-User-Token, X-Auth-Url, apikey',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     },
   });
@@ -196,6 +196,246 @@ async function excluir(env, tabela, match) {
   const params = [];
   const onde = chaves.map((c) => { params.push(match[c]); return c + ' = $' + params.length; });
   return sql(env, 'delete from ' + tabela + ' where ' + onde.join(' and ') + ' returning *', params);
+}
+
+
+// =====================================================================
+// Cadastro de produtos/categorias (manage-products migrado do Supabase).
+// A revisão nova do cadastro grava colunas que a tabela importada do
+// backup não tinha: reference, pricing_mode, replenish_min_stock e
+// auto_sync em product_items; field_type, options e required em
+// product_custom_fields. Elas são criadas aqui (sem apagar dados) e
+// preenchidas a partir do que já estava guardado em `dados`.
+// =====================================================================
+let colunasCadastroProntas = false;
+async function garantirColunasCadastro(env) {
+  if (colunasCadastroProntas) return;
+  const ddl = [
+    'alter table product_items add column if not exists reference text',
+    'alter table product_items add column if not exists pricing_mode int default 0',
+    'alter table product_items add column if not exists replenish_min_stock int',
+    'alter table product_items add column if not exists auto_sync boolean default false',
+    'alter table product_custom_fields add column if not exists field_type text',
+    "alter table product_custom_fields add column if not exists options jsonb not null default '[]'",
+    'alter table product_custom_fields add column if not exists required boolean default false',
+    "update product_items set reference = dados->>'reference' where reference is null and dados ? 'reference'",
+    "update product_items set pricing_mode = (dados->>'pricing_mode')::int where pricing_mode is null and dados ? 'pricing_mode' and dados->>'pricing_mode' ~ '^-?[0-9]+$'",
+    "update product_items set replenish_min_stock = (dados->>'replenish_min_stock')::int where replenish_min_stock is null and dados ? 'replenish_min_stock' and dados->>'replenish_min_stock' ~ '^-?[0-9]+$'",
+    "update product_items set auto_sync = (dados->>'auto_sync')::boolean where auto_sync is null and dados ? 'auto_sync'",
+  ];
+  for (const q of ddl) await sql(env, q, []);
+  cacheColunas.delete('product_items');
+  cacheColunas.delete('product_custom_fields');
+  colunasCadastroProntas = true;
+}
+
+// Escrita do cadastro: token Admin OU sessão do login atual conferida no
+// provedor de autenticação + papel admin em contacts (user_id).
+async function exigirCadastro(req, env) {
+  if (ehAdmin(req, env)) return;
+  const userToken = req.headers.get('x-user-token');
+  const apikey = req.headers.get('apikey');
+  const authUrl = req.headers.get('x-auth-url') || '';
+  let hostOk = false;
+  try {
+    const u = new URL(authUrl);
+    hostOk = u.protocol === 'https:' && (u.hostname.endsWith('.helloreaddy.com') || u.hostname.endsWith('.supabase.co'));
+  } catch { hostOk = false; }
+  if (!userToken || !apikey || !hostOk) {
+    throw erro(401, 'Sessão expirada. Faça login novamente e tente de novo.');
+  }
+  const r = await fetch(authUrl.replace(/\/+$/, '') + '/auth/v1/user', {
+    headers: { apikey, Authorization: 'Bearer ' + userToken },
+  }).catch(() => null);
+  if (!r || !r.ok) throw erro(401, 'Sessão expirada. Faça login novamente e tente de novo.');
+  const user = await r.json().catch(() => null);
+  if (!user || !user.id) throw erro(401, 'Sessão expirada. Faça login novamente e tente de novo.');
+  const rows = await sql(env, 'select role from contacts where user_id = $1 limit 1', [String(user.id)]);
+  if (!rows.length || rows[0].role !== 'admin') {
+    throw erro(403, 'Este login não tem permissão de administrador para cadastrar produtos.');
+  }
+}
+
+const numeroOuNulo = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isNaN(n) ? null : n;
+};
+
+async function manageProducts(req, env, body) {
+  await garantirColunasCadastro(env);
+  await exigirCadastro(req, env);
+  const action = String(body.action || '');
+  const store_code = String(body.store_code || 'moto');
+  const buildProduct = (p) => ({
+    name: String((p && p.name) || '').trim(),
+    reference: p && p.reference != null && String(p.reference).trim() !== '' ? String(p.reference).trim() : null,
+    category_id: numeroOuNulo(p && p.category_id),
+    status: String((p && p.status) || 'draft'),
+    description: String((p && p.description) || ''),
+    pricing_mode: numeroOuNulo(p && p.pricing_mode) ?? 0,
+    currency: String((p && p.currency) || 'BRL'),
+    price: numeroOuNulo(p && p.price) ?? 0,
+    stock: numeroOuNulo(p && p.stock),
+    operation_model: String((p && p.operation_model) || 'dropshipping'),
+    replenish_min_stock: numeroOuNulo(p && p.replenish_min_stock),
+    auto_sync: !!(p && p.auto_sync),
+    tax_profile_id: numeroOuNulo(p && p.tax_profile_id),
+    discount_enabled: !!(p && p.discount_enabled),
+    discount_price: numeroOuNulo(p && p.discount_price),
+    weight_kg: numeroOuNulo(p && p.weight_kg),
+    length_cm: numeroOuNulo(p && p.length_cm),
+    width_cm: numeroOuNulo(p && p.width_cm),
+    height_cm: numeroOuNulo(p && p.height_cm),
+    bom: JSON.stringify(Array.isArray(p && p.bom) ? p.bom : []),
+    media: JSON.stringify(Array.isArray(p && p.media) ? p.media : []),
+    store_code,
+  });
+  const salvarValores = async (productId, values) => {
+    if (!Array.isArray(values) || !values.length) return;
+    const rows = values.filter((v) => v && v.field_id)
+      .map((v) => ({ product_id: productId, field_id: Number(v.field_id), value: String(v.value ?? ''), store_code }));
+    if (!rows.length) return;
+    await excluir(env, 'product_custom_values', { product_id: productId }).catch(() => []);
+    await inserir(env, 'product_custom_values', rows);
+  };
+  const salvarVariantes = async (productId) => {
+    await excluir(env, 'product_skus', { product_id: productId }).catch(() => []);
+    await excluir(env, 'product_variants', { product_id: productId }).catch(() => []);
+    const variants = (Array.isArray(body.variants) ? body.variants : [])
+      .filter((v) => v && v.name)
+      .map((v, idx) => ({ product_id: productId, name: String(v.name),
+        options: JSON.stringify(Array.isArray(v.options) ? v.options : []), sort_order: idx, store_code }));
+    if (variants.length) await inserir(env, 'product_variants', variants);
+    const skus = (Array.isArray(body.skus) ? body.skus : [])
+      .filter((s) => s && s.label)
+      .map((s) => ({ product_id: productId, label: String(s.label),
+        options: JSON.stringify(s.options ?? []), price: numeroOuNulo(s.price),
+        stock: numeroOuNulo(s.stock), store_code }));
+    if (skus.length) await inserir(env, 'product_skus', skus);
+  };
+
+  switch (action) {
+    case 'create_product': {
+      const produto = buildProduct(body.product);
+      if (!produto.name) throw erro(400, 'Informe o nome do produto.');
+      const rows = await inserir(env, 'product_items', produto);
+      const id = Number(rows[0].id);
+      await salvarValores(id, body.custom_values);
+      await salvarVariantes(id);
+      return { ok: true, id };
+    }
+    case 'update_product': {
+      const id = numeroOuNulo(body.id);
+      if (!id) throw erro(400, 'ID do produto inválido.');
+      const existe = await consultar(env, 'product_items', { columns: 'id', eq: { id } });
+      if (!existe.length) throw erro(404, 'Produto #' + id + ' não encontrado. Recarregue a página e tente salvar de novo.');
+      await atualizar(env, 'product_items', buildProduct(body.product), { id });
+      await salvarValores(id, body.custom_values);
+      await salvarVariantes(id);
+      return { ok: true, id };
+    }
+    case 'set_product_status': {
+      const id = numeroOuNulo(body.id);
+      if (!id) throw erro(400, 'ID do produto inválido.');
+      const rows = await atualizar(env, 'product_items', { status: String(body.status || 'draft') }, { id, store_code });
+      if (!rows.length) throw erro(404, 'Produto não encontrado neste departamento.');
+      return { ok: true, id };
+    }
+    case 'delete_product': {
+      const id = numeroOuNulo(body.id);
+      if (!id) throw erro(400, 'ID do produto inválido.');
+      await excluir(env, 'product_items', { id, store_code });
+      return { ok: true };
+    }
+    case 'save_category': {
+      const id = numeroOuNulo(body.id);
+      const name = String(body.name || '').trim();
+      if (!name) throw erro(400, 'Informe o nome da categoria.');
+      const payload = { name, sort_order: Number(body.sort_order) || 0, store_code };
+      if (id) {
+        const rows = await atualizar(env, 'product_categories', payload, { id, store_code });
+        if (!rows.length) throw erro(404, 'Categoria não encontrada neste departamento.');
+        return { ok: true, id };
+      }
+      const rows = await inserir(env, 'product_categories', payload);
+      return { ok: true, id: Number(rows[0].id) };
+    }
+    case 'delete_category': {
+      const id = numeroOuNulo(body.id);
+      if (!id) throw erro(400, 'ID da categoria inválido.');
+      await atualizar(env, 'product_items', { category_id: null }, { category_id: id, store_code }).catch(() => []);
+      await excluir(env, 'product_categories', { id, store_code });
+      return { ok: true };
+    }
+    case 'import_categories': {
+      const items = Array.isArray(body.items) ? body.items : [];
+      let created = 0; let updated = 0; const errors = [];
+      for (let i = 0; i < items.length; i++) {
+        const raw = items[i] || {};
+        const name = String(raw.name || '').trim();
+        if (!name) { errors.push('Linha ' + (i + 1) + ': nome vazio.'); continue; }
+        try {
+          const payload = { name, sort_order: Number(raw.sort_order) || 0, store_code };
+          const id = numeroOuNulo(raw.id);
+          if (id) {
+            const existe = await consultar(env, 'product_categories', { columns: 'id', eq: { id, store_code } });
+            if (existe.length) { await atualizar(env, 'product_categories', payload, { id, store_code }); updated++; continue; }
+          }
+          await inserir(env, 'product_categories', payload); created++;
+        } catch (e) { errors.push('Linha ' + (i + 1) + ': ' + e.message); }
+      }
+      return { ok: true, created, updated, errors };
+    }
+    case 'import_products': {
+      const items = Array.isArray(body.items) ? body.items : [];
+      let created = 0; let updated = 0; const errors = [];
+      for (let i = 0; i < items.length; i++) {
+        const raw = items[i] || {};
+        const name = String(raw.name || '').trim();
+        if (!name) { errors.push('Linha ' + (i + 1) + ': nome vazio.'); continue; }
+        try {
+          let category_id = numeroOuNulo(raw.category_id);
+          const catName = String(raw.category_name || '').trim();
+          if (!category_id && catName) {
+            const cat = await consultar(env, 'product_categories', { columns: 'id', eq: { name: catName, store_code } });
+            if (cat.length) category_id = Number(cat[0].id);
+          }
+          const discountPrice = numeroOuNulo(raw.discount_price);
+          const price = numeroOuNulo(raw.price) ?? 0;
+          const produto = buildProduct({ ...raw, name, category_id,
+            discount_enabled: !!raw.discount_enabled || (discountPrice != null && discountPrice > 0 && discountPrice < price),
+            discount_price: discountPrice });
+          const id = numeroOuNulo(raw.id);
+          if (id) {
+            const existe = await consultar(env, 'product_items', { columns: 'id', eq: { id, store_code } });
+            if (existe.length) { await atualizar(env, 'product_items', produto, { id, store_code }); updated++; continue; }
+          }
+          await inserir(env, 'product_items', produto); created++;
+        } catch (e) { errors.push('Linha ' + (i + 1) + ': ' + e.message); }
+      }
+      return { ok: true, created, updated, errors };
+    }
+    case 'save_field': {
+      const id = numeroOuNulo(body.id);
+      const name = String(body.name || '').trim();
+      if (!name) throw erro(400, 'Informe o nome do campo.');
+      const payload = { name, field_type: String(body.field_type || 'text'),
+        options: JSON.stringify(Array.isArray(body.options) ? body.options : []),
+        required: !!body.required, sort_order: Number(body.sort_order) || 0 };
+      if (id) { await atualizar(env, 'product_custom_fields', payload, { id }); return { ok: true, id }; }
+      const rows = await inserir(env, 'product_custom_fields', payload);
+      return { ok: true, id: Number(rows[0].id) };
+    }
+    case 'delete_field': {
+      const id = numeroOuNulo(body.id);
+      if (!id) throw erro(400, 'ID do campo inválido.');
+      await excluir(env, 'product_custom_fields', { id });
+      return { ok: true };
+    }
+    default:
+      throw erro(400, 'Ação desconhecida: ' + action);
+  }
 }
 
 // =====================================================================
@@ -503,6 +743,14 @@ async function tratar(req, env) {
 
     if (mInvoke) {
       // Edge Functions do Supabase viram rotas aqui uma a uma (ver MIGRACAO-NEON.md).
+      if (mInvoke[1] === 'manage-products') {
+        const corpo = await req.json().catch(() => ({}));
+        try {
+          return json(200, await manageProducts(req, env, corpo));
+        } catch (e) {
+          return json(e.status || 500, { ok: false, error: e.message || 'Erro interno' });
+        }
+      }
       return json(501, { erro: 'Função ainda não migrada para a API Neon: ' + mInvoke[1] });
     }
     if (!mDados) return json(404, { erro: 'Rota não encontrada: ' + caminho });

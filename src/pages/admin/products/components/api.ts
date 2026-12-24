@@ -41,11 +41,22 @@ export async function callManageProducts(body: Record<string, unknown>): Promise
     return { ok: false, error: 'Sua sessão expirou. Faça login novamente e tente de novo.' };
   }
 
+  // Backend Neon: cadastro grava na API nova (motos03-api), que confere a
+  // sessão e o papel de administrador. A função antiga do Supabase gravava
+  // no banco aposentado e não conhecia as colunas da revisão nova.
+  const backendNeon = (import.meta.env.VITE_DATA_BACKEND as string) === 'neon';
+  const apiNeon = ((import.meta.env.VITE_MOTOS_API_URL as string) || '').replace(/\/+$/, '');
+  let adminToken = '';
+  try { adminToken = sessionStorage.getItem('motos-admin-token') || ''; } catch { /* sem sessionStorage */ }
+
   try {
-    const res = await fetch(`${supabaseUrl}/functions/v1/manage-products`, {
+    const res = await fetch(
+      backendNeon && apiNeon ? `${apiNeon}/api/invoke/manage-products` : `${supabaseUrl}/functions/v1/manage-products`,
+      {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        ...(backendNeon ? { 'x-auth-url': supabaseUrl, ...(adminToken ? { 'X-Admin-Token': adminToken } : {}) } : {}),
         apikey: supabaseAnonKey,
         // O gateway do backend sobrescreve o header Authorization com a chave
         // pública (que não tem o claim "sub"). Por isso enviamos o token REAL
@@ -54,7 +65,8 @@ export async function callManageProducts(body: Record<string, unknown>): Promise
         Authorization: `Bearer ${accessToken}`,
       },
       body: JSON.stringify(body),
-    });
+      }
+    );
 
     const responseText = await res.text();
     let parsed: { error?: string; message?: string; ok?: boolean } | null = null;
