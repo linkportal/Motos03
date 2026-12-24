@@ -14,7 +14,7 @@
 //                                  secrets do Worker via API Cloudflare)
 'use strict';
 
-const VERSAO = '0.2.0';
+const VERSAO = '0.2.1';
 const WORKER_NOME = 'motos03-api';
 
 // Tabelas do banco `motos` (db/schema-neon.sql). Fora da lista = 404.
@@ -35,7 +35,9 @@ const IDENT = /^[a-z_][a-z0-9_]*$/;
 const cacheColunas = new Map();
 
 function json(status, corpo) {
-  return new Response(JSON.stringify(corpo), {
+  // 204/304 não podem ter corpo: o preflight CORS (OPTIONS) quebrava com 500
+  // no navegador, embora curl funcionasse.
+  return new Response(status === 204 || status === 304 ? null : JSON.stringify(corpo), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',

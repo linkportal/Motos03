@@ -6,7 +6,7 @@ import i18n from "./i18n";
 import { CartProvider } from "@/hooks/useCart";
 import { AuthProvider } from "@/hooks/useAuth";
 import { BrandProvider } from "@/hooks/useBrand";
-import supabase from "@/lib/supabase";
+import { FallbackTransport } from "@/lib/db/transport/FallbackTransport";
 import { initTrackingFromSettings, trackPageView } from "@/lib/tracking";
 
 function RouteTracker() {
@@ -21,10 +21,10 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     // Carrega os IDs dos pixels salvos nas Configurações e inicializa o rastreamento
-    supabase
-      .from("settings")
-      .select("key,value")
-      .then(({ data }) => {
+    new FallbackTransport()
+      .selectAll("settings", { columns: "key,value" })
+      .then((rows) => {
+        const data = rows as Array<{ key: string; value: unknown }>;
         if (cancelled || !data) return;
         const map: Record<string, string> = {};
         data.forEach((row) => {

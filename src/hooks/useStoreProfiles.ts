@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
+
+const transport = new FallbackTransport();
 import { extractErrorMessage } from '@/lib/db/utils';
 import {
   STORE_PROFILES_KEY,
@@ -18,13 +20,8 @@ export function useStoreProfiles() {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: err } = await supabase
-        .from('settings')
-        .select('value')
-        .eq('key', STORE_PROFILES_KEY)
-        .maybeSingle();
-      if (err) throw err;
-      setProfiles(parseStoreProfiles((data as { value?: string } | null)?.value));
+      const data = (await transport.selectSingle('settings', 'key', STORE_PROFILES_KEY, 'value')) as { value?: string } | null;
+      setProfiles(parseStoreProfiles(data?.value));
     } catch (e) {
       setError(extractErrorMessage(e));
       setProfiles(defaultStoreProfiles());
@@ -43,13 +40,12 @@ export function useStoreProfiles() {
         ...profiles,
         [key]: { ...(profiles[key] || defaultStoreProfiles()[key]), ...updates },
       };
-      const { error: err } = await supabase
-        .from('settings')
-        .upsert(
-          { key: STORE_PROFILES_KEY, value: JSON.stringify(next), updated_at: new Date().toISOString() },
-          { onConflict: 'key' }
-        );
-      if (err) throw err;
+      const existente = await transport.selectSingle('settings', 'key', STORE_PROFILES_KEY, 'key');
+      if (existente) {
+        await transport.update('settings', { value: JSON.stringify(next) }, { key: STORE_PROFILES_KEY });
+      } else {
+        await transport.insert('settings', { key: STORE_PROFILES_KEY, value: JSON.stringify(next) });
+      }
       setProfiles(next);
     },
     [profiles]
