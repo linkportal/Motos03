@@ -14,7 +14,7 @@
 //                                  secrets do Worker via API Cloudflare)
 'use strict';
 
-const VERSAO = '0.4.0';
+const VERSAO = '0.4.1';
 const criarCanaisModulo = typeof criarCanais !== 'undefined' ? criarCanais : require('./canais.cjs').criarCanais;
 const WORKER_NOME = 'motos03-api';
 
@@ -361,6 +361,46 @@ async function manageProducts(req, env, body) {
       }
       const rows = await inserir(env, 'product_categories', payload);
       return { ok: true, id: Number(rows[0].id) };
+    }
+    case 'corrigir_categorias_orfas': {
+      // Itens sem category_id (ou apontando p/ categoria inexistente)
+      // ganham categoria real do departamento certo. Só toca
+      // category_id; nenhum outro campo, nada apagado. Idempotente.
+      const cats = await consultar(env, 'product_categories', {});
+      const idsValidos = new Set(cats.map((c) => String(c.id)));
+      const itens = await consultar(env, 'product_items',
+        { columns: 'id, name, category_id, store_code, brand' });
+      const orfaos = itens.filter((i) =>
+        i.category_id == null || !idsValidos.has(String(i.category_id)));
+      const acharCat = (nome, loja) => cats.find((c) =>
+        String(c.name).toLowerCase() === nome.toLowerCase() &&
+        String(c.store_code || '') === loja);
+      let catEletronicos = acharCat('Eletrônicos e Acessórios', 'moto');
+      const resultado = { ok: true, orfaos: orfaos.length, corrigidos: 0,
+        por_categoria: {}, categoria_criada: null };
+      for (const item of orfaos) {
+        let alvo = null;
+        if (String(item.store_code || '') === 'imoveis') {
+          alvo = acharCat('Casas', 'imoveis');
+        }
+        if (!alvo) {
+          if (!catEletronicos) {
+            const rows = await inserir(env, 'product_categories',
+              { name: 'Eletrônicos e Acessórios', sort_order: 90, store_code: 'moto' });
+            catEletronicos = rows[0];
+            cats.push(catEletronicos);
+            resultado.categoria_criada = { id: Number(catEletronicos.id),
+              nome: catEletronicos.name, store_code: 'moto' };
+          }
+          alvo = catEletronicos;
+        }
+        await atualizar(env, 'product_items',
+          { category_id: Number(alvo.id) }, { id: item.id });
+        resultado.corrigidos++;
+        const chave = alvo.name + ' (' + (alvo.store_code || '') + ')';
+        resultado.por_categoria[chave] = (resultado.por_categoria[chave] || 0) + 1;
+      }
+      return resultado;
     }
     case 'delete_category': {
       const id = numeroOuNulo(body.id);
