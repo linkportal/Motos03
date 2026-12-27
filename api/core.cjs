@@ -14,9 +14,12 @@
 //                                  criptografada na tabela configurar)
 //   POST /api/configurar/aplicar  (grava DATABASE_URL/ADMIN_TOKEN como
 //                                  secrets do Worker via API Cloudflare)
+//   GET  /api/modo                (desenvolvimento ou produção)
+//   POST /api/acesso-direto       (passe sem senha, só desenvolvimento)
+//   POST /api/modo                (interruptor, só token Admin real)
 'use strict';
 
-const VERSAO = '0.5.0';
+const VERSAO = '0.5.1';
 const criarCanaisModulo = typeof criarCanais !== 'undefined' ? criarCanais : require('./canais.cjs').criarCanais;
 const WORKER_NOME = 'motos03';
 
@@ -45,7 +48,7 @@ function json(status, corpo) {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-User-Token, X-Auth-Url, apikey',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-Acesso-Desenvolvimento, X-User-Token, X-Auth-Url, apikey',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     },
   });
@@ -488,9 +491,18 @@ async function manageProducts(req, env, body) {
 // AES-256-GCM, e usa internamente. Valor nunca volta para a tela,
 // nunca vai para o chat, nunca aparece em cartão de aprovação.
 //
-// Acesso: exige o token Admin (secret do servidor ou o ADMIN_TOKEN já
-// salvo na configurar). Sem nenhum token ainda, modo inicial libera
-// salvar as primeiras chaves e depois trava.
+// Acesso (padrão Renato 27/12/2026, igual Dinka02 0.7.1):
+// - Em desenvolvimento (interruptor de produção desligado) a tela
+//   abre sozinha com acesso direto, sem pedir token: o GET devolve
+//   só o estado A–F (configurada/não), valor nunca sai.
+// - Salvar chave e Aplicar continuam exigindo token Admin de
+//   verdade — e aceitam TANTO o secret ADMIN_TOKEN do Worker QUANTO
+//   a letra A) ADMIN_TOKEN salva na configurar (se os dois
+//   divergirem, o token que ele cadastrou na letra A continua
+//   valendo; o Aplicar/publicação ressincroniza o secret).
+// - Produção ligada: acesso direto some e até abrir a tela pede o
+//   token. Sem nenhum token ainda, modo inicial libera salvar as
+//   primeiras chaves e depois trava.
 // =====================================================================
 
 const CATALOGO = [
@@ -543,11 +555,18 @@ function padronizarNome(nome) {
 }
 
 // ---- criptografia AES-256-GCM (WebCrypto: Node 20+ e Worker) ----
-// Material da chave: CHAVE_INTERNA do servidor (preferido) ou o
-// ADMIN_TOKEN do servidor (secret). Sem nenhum dos dois, segredo não
-// é salvo em claro: a tela recebe erro claro pedindo o secret inicial.
+// Material para GRAVAR: CHAVE_INTERNA, senão a própria DATABASE_URL
+// (padrão do framework — estável mesmo se o token Admin mudar),
+// senão o ADMIN_TOKEN. Para ABRIR, tenta todos os materiais
+// conhecidos: valores antigos do Motos foram cifrados com o
+// ADMIN_TOKEN, os do framework com a DATABASE_URL; os dois abrem.
 function materialChave(env) {
-  return env.CHAVE_INTERNA || env.CONFIG_SECRET || env.ADMIN_TOKEN || null;
+  return env.CHAVE_INTERNA || env.CONFIG_SECRET || env.DATABASE_URL ||
+    env.ADMIN_TOKEN || null;
+}
+function materiaisChave(env) {
+  return [...new Set([env.CHAVE_INTERNA, env.CONFIG_SECRET,
+    env.DATABASE_URL, env.ADMIN_TOKEN].filter(Boolean))];
 }
 async function chaveCrypto(material) {
   if (!material) return null;
@@ -559,23 +578,25 @@ const deB64 = (texto) => Uint8Array.from(atob(texto), (c) => c.charCodeAt(0));
 
 async function criptografarCom(material, texto) {
   const k = await chaveCrypto(material);
-  if (!k) throw erro(503, 'Servidor sem CHAVE_INTERNA nem ADMIN_TOKEN para criptografar; cadastre um desses segredos no Cloudflare (Workers & Pages → motos03 → Settings → Variables and Secrets) e tente de novo');
+  if (!k) throw erro(503, 'Servidor sem CHAVE_INTERNA, DATABASE_URL nem ADMIN_TOKEN para criptografar; cadastre um desses segredos no Cloudflare (Workers & Pages → motos03 → Settings → Variables and Secrets) e tente de novo');
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(texto));
   return 'enc:v1:' + paraB64(iv) + ':' + paraB64(cifrado);
 }
 async function descriptografarCom(material, guardado) {
   if (!guardado || !String(guardado).startsWith('enc:v1:')) return guardado; // valor antigo em claro
-  const k = await chaveCrypto(material);
-  if (!k) throw erro(503, 'Chave guardada criptografada, mas o servidor está sem CHAVE_INTERNA/ADMIN_TOKEN para abrir');
+  const materiais = (Array.isArray(material) ? material : [material]).filter(Boolean);
+  if (!materiais.length) throw erro(503, 'Chave guardada criptografada, mas o servidor está sem CHAVE_INTERNA/DATABASE_URL/ADMIN_TOKEN para abrir');
   const partes = String(guardado).split(':');
-  try {
-    const claro = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: deB64(partes[2]) }, k, deB64(partes[3]));
-    return new TextDecoder().decode(claro);
-  } catch {
-    throw erro(503, 'Não consegui abrir uma chave criptografada da Configurar (CHAVE_INTERNA/ADMIN_TOKEN do servidor mudou?). Salve a chave de novo nesta tela.');
+  for (const m of materiais) {
+    try {
+      const k = await chaveCrypto(m);
+      const claro = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: deB64(partes[2]) }, k, deB64(partes[3]));
+      return new TextDecoder().decode(claro);
+    } catch { /* tenta o próximo material conhecido */ }
   }
+  throw erro(503, 'Não consegui abrir uma chave criptografada da Configurar (o material de criptografia do servidor mudou?). Salve a chave de novo nesta tela.');
 }
 
 // ---- tabela configurar (adapta às colunas existentes) ----
@@ -639,11 +660,13 @@ async function estadoConfigurar(env) {
 async function valoresConfigurar(env) {
   const c = await detectarConfigurar(env);
   const rows = await sql(env, 'select ' + c.chave + ' as k, ' + c.valor + ' as v from ' + c.tabela, []);
-  const material = materialChave(env);
+  const materiais = materiaisChave(env);
   const saida = {};
   for (const r of rows) {
     if (!r.v) continue;
-    saida[padronizarNome(r.k)] = await descriptografarCom(material, r.v);
+    try {
+      saida[padronizarNome(r.k)] = await descriptografarCom(materiais, r.v);
+    } catch { /* uma chave ilegível não trava as outras; ela conta como ausente */ }
   }
   return saida;
 }
@@ -667,20 +690,149 @@ async function salvarConfigurar(env, def, valorGuardado) {
   }
 }
 
-async function exigirAcessoConfigurar(req, env) {
+// Grava um valor qualquer na configurar (ex.: MODO_PRODUCAO, que não
+// é segredo nem entra no catálogo A–F).
+async function salvarValorConfigurar(env, nome, valor) {
+  const c = await detectarConfigurar(env);
+  const existe = await sql(env, 'select 1 as ok from ' + c.tabela + ' where ' + c.chave + ' = $1', [nome]);
+  if (existe.length)
+    await sql(env, 'update ' + c.tabela + ' set ' + c.valor + ' = $2 where ' + c.chave + ' = $1', [nome, valor]);
+  else
+    await sql(env, 'insert into ' + c.tabela + ' (' + c.chave + ', ' + c.valor + ') values ($1, $2)', [nome, valor]);
+}
+
+// ---- modo desenvolvimento/produção + acesso direto (padrão Renato) ----
+const CHAVE_MODO = 'MODO_PRODUCAO';
+async function estadoModo(env) {
+  let producao = false;
+  try {
+    const v = await valoresConfigurar(env);
+    const bruto = String(v[CHAVE_MODO] || '').trim().toLowerCase();
+    producao = bruto === '1' || bruto === 'true' || bruto === 'producao';
+  } catch { producao = false; } // sem banco ainda = desenvolvimento
+  return { producao, desenvolvimento: !producao, acessoDireto: !producao };
+}
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)))
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const deB64url = (s) => Uint8Array.from(
+  atob(String(s).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+async function chaveAssinaturaAcesso(env) {
+  const material = env.ADMIN_TOKEN || env.DATABASE_URL || '';
+  if (!material) return null;
+  const hash = await crypto.subtle.digest('SHA-256',
+    new TextEncoder().encode('acesso-desenvolvimento:' + material));
+  return crypto.subtle.importKey('raw', hash,
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+async function emitirAcessoDireto(env) {
+  const modo = await estadoModo(env);
+  if (modo.producao) throw erro(403,
+    'Projeto em produção: o acesso direto de desenvolvimento foi desligado. ' +
+    'Cole o token do Admin (letra A) no campo do topo desta tela.');
+  const chave = await chaveAssinaturaAcesso(env);
+  if (!chave) throw erro(503, 'Servidor sem ADMIN_TOKEN/DATABASE_URL: acesso direto desligado');
+  const expiraEm = Date.now() + 12 * 60 * 60 * 1000;
+  const corpo = b64url(new TextEncoder().encode(JSON.stringify({
+    tipo: 'desenvolvimento', exp: expiraEm,
+    nonce: [...crypto.getRandomValues(new Uint8Array(8))]
+      .map((b) => b.toString(16).padStart(2, '0')).join(''),
+  })));
+  const assinatura = await crypto.subtle.sign('HMAC', chave, new TextEncoder().encode(corpo));
+  return { passe: corpo + '.' + b64url(assinatura), expiraEm };
+}
+async function ehAcessoDireto(req, env) {
+  let passe = (req.headers.get('x-acesso-desenvolvimento') || '').trim();
+  if (!passe) {
+    for (const parte of (req.headers.get('cookie') || '').split(';')) {
+      const i = parte.indexOf('=');
+      if (i > 0 && parte.slice(0, i).trim() === 'acesso_desenvolvimento')
+        passe = decodeURIComponent(parte.slice(i + 1).trim());
+    }
+  }
+  if (!passe) return false;
+  const [corpo, assinatura] = passe.split('.');
+  if (!corpo || !assinatura) return false;
+  const chave = await chaveAssinaturaAcesso(env);
+  if (!chave) return false;
+  try {
+    if (!await crypto.subtle.verify('HMAC', chave, deB64url(assinatura),
+      new TextEncoder().encode(corpo))) return false;
+    const dados = JSON.parse(new TextDecoder().decode(deB64url(corpo)));
+    if (!dados || dados.tipo !== 'desenvolvimento' || !(dados.exp > Date.now())) return false;
+  } catch { return false; }
+  return !(await estadoModo(env)).producao;
+}
+function tokenDaRequisicao(req) {
+  return (req.headers.get('x-admin-token') ||
+    (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')).trim();
+}
+// Token Admin de verdade: secret do Worker OU letra A da configurar.
+// Os dois valem — divergência entre eles nunca mais tranca o Renato.
+async function ehAdminRealConfigurar(req, env) {
+  const cab = tokenDaRequisicao(req);
+  if (!cab) return false;
+  if (env.ADMIN_TOKEN && cab === env.ADMIN_TOKEN) return true;
+  const guardados = await valoresConfigurar(env).catch(() => ({}));
+  return Boolean(guardados.ADMIN_TOKEN) && cab === guardados.ADMIN_TOKEN;
+}
+
+async function exigirAcessoConfigurar(req, env, acao) {
   if (!env.DATABASE_URL) {
     throw erro(503, 'A API ainda está sem DATABASE_URL no servidor (secret do Worker motos03). ' +
       'Cadastre esse secret uma vez no Cloudflare (Workers & Pages → motos03 → Settings → ' +
       'Variables and Secrets → Add → Secret → DATABASE_URL, valor copiado do Neon → projeto motos → Connect). ' +
       'Depois esta tela abre e o botão Aplicar grava o resto sozinho.');
   }
+  if (await ehAdminRealConfigurar(req, env)) return 'admin';
   const guardados = await valoresConfigurar(env).catch(() => ({}));
-  const token = env.ADMIN_TOKEN || guardados.ADMIN_TOKEN;
-  if (!token) return 'inicial'; // primeira vez: ainda sem token, libera e depois trava
-  const cab = req.headers.get('x-admin-token') ||
-    (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-  if (cab !== token) throw erro(401, 'Token Admin ausente ou inválido. Digite o token do Admin (letra A) no campo do topo desta tela.');
-  return 'admin';
+  const existeToken = Boolean(env.ADMIN_TOKEN || guardados.ADMIN_TOKEN);
+  if (!existeToken) return 'inicial'; // primeira vez: ainda sem token, libera e depois trava
+  const modo = await estadoModo(env);
+  if (acao === 'ler' && !modo.producao) return 'desenvolvimento'; // acesso direto abre a tela
+  if (acao === 'ler')
+    throw erro(401, 'Projeto em produção: para abrir esta tela, cole o token do Admin (letra A) ' +
+      'no campo do topo e clique em Abrir. É o mesmo token salvo na letra A) ADMIN_TOKEN da Configurar.');
+  throw erro(401, 'Para salvar ou aplicar, precisa do token Admin de verdade: cole no campo do topo ' +
+    'desta tela o token da letra A) ADMIN_TOKEN (o mesmo que está salvo na Configurar deste projeto) ' +
+    'e clique em Salvar de novo. O acesso direto de desenvolvimento só abre a tela — ele não salva chave. ' +
+    'Se o token colado não for o da letra A, ele é recusado e nada é gravado.');
+}
+
+async function tratarModoAcesso(req, env, caminho) {
+  if (caminho !== '/api/modo' && caminho !== '/api/acesso-direto') return null;
+  if (req.method === 'OPTIONS') return json(204, {});
+  try {
+    if (caminho === '/api/modo' && req.method === 'GET')
+      return json(200, Object.assign({ ok: true }, await estadoModo(env)));
+    if (caminho === '/api/acesso-direto' && req.method === 'POST') {
+      const { passe, expiraEm } = await emitirAcessoDireto(env);
+      const seguro = new URL(req.url).protocol === 'https:' ? '; Secure' : '';
+      const r = json(200, { ok: true, desenvolvimento: true, acesso: passe, expiraEm,
+        mensagem: 'Acesso direto de desenvolvimento liberado. Salvar chaves, aplicar e o ' +
+          'interruptor de produção continuam pedindo o token Admin (letra A).' });
+      r.headers.set('Set-Cookie', 'acesso_desenvolvimento=' + passe +
+        '; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200' + seguro);
+      return r;
+    }
+    if (caminho === '/api/modo' && req.method === 'POST') {
+      if (!await ehAdminRealConfigurar(req, env))
+        throw erro(401, 'O interruptor "desenvolvimento acabou / produção" só muda com Admin de ' +
+          'verdade: cole o token do Admin (letra A) no campo do topo e tente de novo. ' +
+          'Acesso direto não muda o modo.');
+      const corpo = await req.json().catch(() => ({}));
+      if (typeof corpo.producao !== 'boolean')
+        throw erro(400, 'Informe { producao: true } para produção ou { producao: false } para desenvolvimento');
+      await salvarValorConfigurar(env, CHAVE_MODO, corpo.producao ? '1' : '0');
+      const modo = await estadoModo(env);
+      return json(200, Object.assign({ ok: true,
+        mensagem: modo.producao
+          ? 'Produção ligada: acesso direto desligado, token Admin exigido.'
+          : 'Desenvolvimento ligado de novo: o acesso direto voltou.' }, modo));
+    }
+    return json(405, { erro: 'Método não permitido em ' + caminho });
+  } catch (e) {
+    return json(e.status || 500, { erro: e.message || 'Erro interno' });
+  }
 }
 
 // Grava DATABASE_URL/ADMIN_TOKEN (e CHAVE_INTERNA, se o servidor tiver)
@@ -719,26 +871,33 @@ async function aplicarConfigurar(env) {
     }
     feitos.push(nome);
   }
-  // Se a criptografia estava amarrada no ADMIN_TOKEN antigo do servidor
-  // e o token novo é outro, regrava os segredos com a chave nova para a
-  // tela continuar abrindo depois que o secret novo entrar em vigor.
-  const materialAntigo = materialChave(env);
-  if (!env.CHAVE_INTERNA && materialAntigo && materialAntigo !== v.ADMIN_TOKEN) {
-    for (const def of CATALOGO.filter((d) => d.segredo && v[d.nome])) {
-      await salvarConfigurar(env, def, await criptografarCom(v.ADMIN_TOKEN, v[def.nome]));
-    }
+  // Regrava os segredos cifrados com o material estável (CHAVE_INTERNA
+  // ou a DATABASE_URL aplicada): a tela continua abrindo mesmo se o
+  // token Admin mudar depois, e o secret ADMIN_TOKEN do Worker fica
+  // igual à letra A da configurar (divergência corrigida no Aplicar).
+  const materialNovo = materialChave({ CHAVE_INTERNA: env.CHAVE_INTERNA,
+    CONFIG_SECRET: env.CONFIG_SECRET, DATABASE_URL: v.DATABASE_URL,
+    ADMIN_TOKEN: v.ADMIN_TOKEN });
+  for (const def of CATALOGO.filter((d) => d.segredo && v[d.nome])) {
+    await salvarConfigurar(env, def, await criptografarCom(materialNovo, v[def.nome]));
   }
   return feitos;
 }
 
 async function tratarConfigurar(req, env, caminho) {
   if (req.method === 'OPTIONS') return json(204, {});
-  const modo = await exigirAcessoConfigurar(req, env);
+  const acao = req.method === 'GET' ? 'ler' : 'salvar';
+  const modo = await exigirAcessoConfigurar(req, env, acao);
   const padronizacao = await padronizarNomes(env);
   if (req.method === 'GET' && caminho === '/api/configurar') {
     const estado = await estadoConfigurar(env);
+    const modoAtual = await estadoModo(env);
     return json(200, {
       modo, worker: WORKER_NOME, padronizacao,
+      producao: modoAtual.producao, desenvolvimento: modoAtual.desenvolvimento,
+      acessoDireto: modoAtual.acessoDireto,
+      tokenValido: modo === 'admin',
+      exigeTokenParaSalvar: modo !== 'admin' && modo !== 'inicial',
       chaves: CATALOGO.map((d) => ({
         letra: d.letra, nome: d.nome, rotulo: d.rotulo, ondePegar: d.ondePegar,
         link: d.link, segredo: d.segredo, configurada: Boolean(estado.get(d.nome)),
@@ -807,6 +966,8 @@ async function tratar(req, env) {
       }
       return json(200, { ok: true, versao: VERSAO, database: banco, escrita: env.ADMIN_TOKEN ? 'com token Admin' : 'desligada (sem ADMIN_TOKEN)' });
     }
+    const respModo = await tratarModoAcesso(req, env, caminho);
+    if (respModo) return respModo;
     if (caminho.startsWith('/api/configurar')) return await tratarConfigurar(req, env, caminho);
     const respCanais = await criarCanaisModulo({ sql: (q, p) => sql(env, q, p), fetchImpl: fetch, ehAdmin, exigirAdmin }).tratar(req, env);
     if (respCanais) return respCanais;
@@ -863,5 +1024,6 @@ async function tratar(req, env) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { tratar, VERSAO, TABELAS, PUBLICAS,
-    _teste: { CATALOGO, padronizarNome, criptografarCom, descriptografarCom } };
+    _teste: { CATALOGO, padronizarNome, criptografarCom, descriptografarCom,
+      estadoModo, ehAcessoDireto, ehAdminRealConfigurar } };
 }

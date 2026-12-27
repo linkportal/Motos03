@@ -13,6 +13,10 @@ import AdminLayout from '@/components/feature/AdminLayout';
  *   volta no chat); sucesso some sozinho em 6 segundos.
  * - "Aplicar nas plataformas" grava os segredos no Cloudflare usando o
  *   token da letra D) guardado na tabela Configurar do banco Motos.
+ * - Desenvolvimento (produção desligada): a tela abre sozinha com
+ *   acesso direto, sem pedir token — igual Dinka02. O token Admin
+ *   (letra A) só é pedido para SALVAR chave, aplicar ou mexer no
+ *   interruptor "desenvolvimento acabou / produção".
  */
 
 interface Chave {
@@ -41,6 +45,10 @@ export default function AdminConfiguracoes() {
   const [aplicando, setAplicando] = useState(false);
   const [mensagem, setMensagem] = useState<{ texto: string; sucesso: boolean } | null>(null);
   const [copiado, setCopiado] = useState(false);
+  const [producao, setProducao] = useState<boolean | null>(null);
+  const [mostrarToken, setMostrarToken] = useState(false);
+  const [mostrarValores, setMostrarValores] = useState<Record<string, boolean>>({});
+  const passeRef = useRef('');
   const timerSucesso = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const mostrar = useCallback((texto: string, sucesso: boolean) => {
@@ -57,6 +65,7 @@ export default function AdminConfiguracoes() {
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { 'X-Admin-Token': token } : {}),
+        ...(passeRef.current ? { 'X-Acesso-Desenvolvimento': passeRef.current } : {}),
       },
       body: corpo ? JSON.stringify(corpo) : undefined,
     });
@@ -69,7 +78,18 @@ export default function AdminConfiguracoes() {
     setCarregando(true);
     try {
       try { sessionStorage.setItem('motos-admin-token', token); } catch { /* sem sessionStorage */ }
+      // Acesso direto de desenvolvimento: pede o passe sozinha ao
+      // abrir (produção desligada) — sem token, sem clique.
+      try {
+        const modo = await chamar('/api/modo');
+        setProducao(Boolean(modo.producao));
+        if (modo.acessoDireto && !passeRef.current) {
+          const passe = await chamar('/api/acesso-direto', {});
+          passeRef.current = String(passe.acesso || '');
+        }
+      } catch { /* API antiga sem /api/modo: segue para a lista */ }
       const dados = await chamar('/api/configurar');
+      if (typeof dados.producao === 'boolean') setProducao(dados.producao);
       setChaves((dados.chaves as Chave[]) || []);
     } catch (e) {
       mostrar('Erro: ' + (e instanceof Error ? e.message : String(e)), false);
@@ -106,6 +126,18 @@ export default function AdminConfiguracoes() {
     }
   };
 
+  const alternarProducao = async () => {
+    try {
+      const dados = await chamar('/api/modo', { producao: !producao });
+      setProducao(Boolean(dados.producao));
+      if (dados.producao) passeRef.current = '';
+      mostrar(String(dados.mensagem || 'Modo alterado.'), true);
+      await carregar();
+    } catch (e) {
+      mostrar('Erro: ' + (e instanceof Error ? e.message : String(e)), false);
+    }
+  };
+
   const copiarMensagem = async () => {
     if (!mensagem) return;
     try {
@@ -134,25 +166,44 @@ export default function AdminConfiguracoes() {
 
         <section className="bg-background-50 border border-background-200/70 rounded-lg p-5 mb-6">
           <label className="block text-sm font-medium text-foreground-700 mb-1.5" htmlFor="token-admin">
-            Token do Admin (letra A) — para abrir esta tela
+            Token do Admin (letra A) — só para salvar chave, aplicar ou ligar a produção
           </label>
           <div className="flex gap-2">
             <input
               id="token-admin"
-              type="password"
+              type={mostrarToken ? 'text' : 'password'}
               autoComplete="off"
               className={inputClass}
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder="Cole aqui o token do Admin"
+              placeholder="Cole aqui o token da letra A (o mesmo salvo na Configurar)"
             />
+            <button type="button" className={botaoClass} aria-label="Mostrar ou ocultar o token"
+              onClick={() => setMostrarToken((v) => !v)}>
+              {mostrarToken ? 'Ocultar' : 'Olhinho'}
+            </button>
             <button type="button" className={botaoClass} onClick={() => void carregar()} disabled={carregando}>
               {carregando ? 'Abrindo…' : 'Abrir'}
             </button>
           </div>
           <p className="text-xs text-foreground-500 mt-2">
-            API: {API_BASE} — o token fica só nesta sessão do navegador.
+            {producao
+              ? 'Produção ligada: o token é exigido para abrir e salvar.'
+              : 'Desenvolvimento: esta tela abre sozinha com acesso direto, sem token. ' +
+                'O token só entra na hora de salvar uma chave ou aplicar.'}
+            {' '}API: {API_BASE} — o token fica só nesta sessão do navegador.
           </p>
+          <div className="flex items-center gap-3 mt-4 flex-wrap">
+            <span className="text-sm font-medium text-foreground-700">
+              Desenvolvimento acabou / produção: {producao ? 'LIGADO' : 'desligado'}
+            </span>
+            <button type="button" className={botaoClass} onClick={() => void alternarProducao()}>
+              {producao ? 'Voltar para desenvolvimento' : 'Ligar produção'}
+            </button>
+            <span className="text-xs text-foreground-500">
+              Ligar exige o token Admin no campo acima; ligado, o acesso direto some.
+            </span>
+          </div>
         </section>
 
         {mensagem && (
@@ -210,7 +261,7 @@ export default function AdminConfiguracoes() {
             </p>
             <div className="flex gap-2 mt-3">
               <input
-                type={chave.segredo ? 'password' : 'text'}
+                type={chave.segredo && !mostrarValores[chave.nome] ? 'password' : 'text'}
                 autoComplete="off"
                 className={inputClass}
                 value={valores[chave.nome] || ''}
@@ -218,6 +269,13 @@ export default function AdminConfiguracoes() {
                 placeholder={`Cole aqui o valor de ${chave.nome}`}
                 aria-label={`Valor de ${chave.nome}`}
               />
+              {chave.segredo && (
+                <button type="button" className={botaoClass}
+                  aria-label={`Mostrar ou ocultar o valor de ${chave.nome}`}
+                  onClick={() => setMostrarValores((v) => ({ ...v, [chave.nome]: !v[chave.nome] }))}>
+                  {mostrarValores[chave.nome] ? 'Ocultar' : 'Olhinho'}
+                </button>
+              )}
               <button
                 type="button"
                 className={botaoClass}

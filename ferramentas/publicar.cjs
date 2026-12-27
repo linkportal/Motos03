@@ -99,6 +99,7 @@ async function lerConfigurar(projetoNeon, bancoPreferido) {
   const cfg = {};
   for (const [nome, valor] of Object.entries(bruto))
     cfg[nome] = valor ? await descriptografar(uri, valor, bruto.ADMIN_TOKEN) : null;
+  cfg.__uri = uri; cfg.__colunaChave = cChave; // uso interno, nunca impresso
   return cfg;
 }
 
@@ -140,6 +141,16 @@ const esperar = async (fn) => {
   throw ultimo;
 };
 
+async function criptografar(uri, texto) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(uri));
+  const k = await crypto.subtle.importKey('raw', hash, 'AES-GCM', false, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k,
+    new TextEncoder().encode(texto));
+  const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b)));
+  return 'enc:v1:' + b64(iv) + ':' + b64(cifrado);
+}
+
 async function verificarNovo(cfg) {
   const health = await esperar(async () => {
     const r = await fetch(URL_NOVA + '/api/health');
@@ -180,6 +191,38 @@ async function verificarNovo(cfg) {
       c.letra + '=' + (c.configurada ? 'configurada' : 'NÃO')).join(' '));
   if (!conf.ok || confDados.worker !== 'motos03')
     throw new Error('configurar do motos03 não abriu com o token Admin');
+  // Desenvolvimento: tela abre sozinha (acesso direto), sem token;
+  // salvar sem token é recusado; salvar com a letra A funciona.
+  const modo = await (await fetch(URL_NOVA + '/api/modo')).json();
+  console.log('modo motos03: ' + JSON.stringify(modo));
+  const semTokenConf = await esperar(async () => {
+    const r = await fetch(URL_NOVA + '/api/configurar');
+    if (!modo.producao && r.status !== 200)
+      throw new Error('cópia antiga do Worker ainda propagando: HTTP ' + r.status);
+    return r;
+  });
+  console.log('configurar sem token: HTTP ' + semTokenConf.status +
+    (modo.producao ? ' (produção: 401 esperado)' : ' (desenvolvimento: 200 esperado)'));
+  if (!modo.producao && semTokenConf.status !== 200)
+    throw new Error('configurar não abriu com acesso direto em desenvolvimento');
+  if (!modo.producao) {
+    const passe = await fetch(URL_NOVA + '/api/acesso-direto', { method: 'POST' });
+    console.log('acesso-direto: HTTP ' + passe.status);
+    if (!passe.ok) throw new Error('acesso-direto falhou em desenvolvimento');
+  }
+  const salvarSem = await fetch(URL_NOVA + '/api/configurar', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nome: 'PASTA_BACKUP', valor: cfg.PASTA_BACKUP || 'C:\\Bak' }) });
+  console.log('salvar sem token (esperado 401): HTTP ' + salvarSem.status);
+  if (salvarSem.status !== 401) throw new Error('salvar sem token não foi recusado');
+  if (cfg.PASTA_BACKUP) {
+    const salvarCom = await fetch(URL_NOVA + '/api/configurar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': cfg.ADMIN_TOKEN },
+      body: JSON.stringify({ nome: 'PASTA_BACKUP', valor: cfg.PASTA_BACKUP }) });
+    console.log('salvar teste com letra A (mesmo valor de F): HTTP ' + salvarCom.status);
+    if (!salvarCom.ok) throw new Error('salvar com token da letra A falhou');
+  }
   const semToken = await fetch(URL_NOVA + '/api/dados/order_headers');
   console.log('order_headers sem token (esperado 401): HTTP ' + semToken.status);
   const site = await fetch('https://e-motos.net.br/');
@@ -312,14 +355,31 @@ async function principal() {
   const teste = await fetch('https://api.cloudflare.com/client/v4/accounts/' +
     CONTA + '/workers/subdomain',
     { headers: { Authorization: 'Bearer ' + TOKEN } }).catch(() => null);
+  // Diagnóstico A x secret (só status, valor nunca impresso): o código
+  // antigo só aceitava o secret; se a letra A divergia, dava 401 aqui.
+  const diagA = await fetch(URL_NOVA + '/api/configurar',
+    { headers: { 'X-Admin-Token': cfg.ADMIN_TOKEN } }).catch(() => null);
+  console.log('diagnóstico letra A no Worker atual: HTTP ' + (diagA && diagA.status) +
+    ' (401 = secret divergia da letra A; a publicação ressincroniza)');
   if (!teste || !teste.ok) {
     console.log('letra D da configurar motos não autenticou (HTTP ' +
       (teste && teste.status) + '); usando a da configurar dinka02 ' +
-      '(mesma conta) só para publicar. Regravar a D do motos.');
+      '(mesma conta) para publicar e regravando a D do motos.');
     const cfgDinka = await lerConfigurar('dinka02', 'dinka02');
     if (!cfgDinka.CLOUDFLARE_API_TOKEN)
       throw new Error('configurar dinka02 sem CLOUDFLARE_API_TOKEN');
     TOKEN = cfgDinka.CLOUDFLARE_API_TOKEN;
+    // Regrava a D do motos com a fonte válida da mesma conta,
+    // criptografada com o material estável (DATABASE_URL).
+    await sqlNeon(cfg.__uri,
+      'update configurar set valor = $2 where ' + cfg.__colunaChave + ' = $1',
+      ['CLOUDFLARE_API_TOKEN', await criptografar(cfg.__uri, TOKEN)]);
+    const teste2 = await fetch('https://api.cloudflare.com/client/v4/accounts/' +
+      CONTA + '/workers/subdomain', { headers: { Authorization: 'Bearer ' + TOKEN } });
+    console.log('letra D regravada na configurar do motos; Cloudflare responde HTTP ' + teste2.status);
+    if (!teste2.ok) throw new Error('D regravada não autenticou');
+  } else {
+    console.log('letra D da configurar motos autenticou (HTTP ' + teste.status + ')');
   }
   if (process.argv.includes('--migrar-bindings')) {
     await migrarBindings();

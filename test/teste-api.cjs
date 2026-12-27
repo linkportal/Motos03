@@ -1,4 +1,4 @@
-// Testes do Motos03 0.5.0 (Worker motos03 site+API, padrão nomeNN) (api/core.cjs).
+// Testes do Motos03 0.5.1 (Worker motos03 site+API, padrão nomeNN) (api/core.cjs).
 // - Unitários: sempre rodam, sem banco.
 // - Integração: só com DATABASE_URL no ambiente (projeto Neon motos,
 //   connection string só em memória — nunca impressa nem salva).
@@ -21,7 +21,7 @@ const req = (metodo, caminho, corpo, token) => new Request('http://localhost' + 
 });
 
 async function unitarios() {
-  assert.strictEqual(VERSAO, '0.5.0');
+  assert.strictEqual(VERSAO, '0.5.1');
   assert.strictEqual(CATALOGO.length, 6);
   assert.strictEqual(CATALOGO.map((c) => c.letra).join(''), 'ABCDEF');
 
@@ -43,7 +43,7 @@ async function unitarios() {
 
   // Sem DATABASE_URL: configurar responde 503 claro; versao/health ok
   let r = await tratar(req('GET', '/api/versao'), {});
-  assert.deepStrictEqual(await r.json(), { versao: '0.5.0', servico: 'motos03' });
+  assert.deepStrictEqual(await r.json(), { versao: '0.5.1', servico: 'motos03' });
   r = await tratar(req('GET', '/api/configurar'), {});
   assert.strictEqual(r.status, 503);
   assert.ok((await r.json()).erro.includes('DATABASE_URL'));
@@ -80,8 +80,20 @@ async function integracao() {
   let d = await r.json();
   assert.strictEqual(d.database, 'neon conectado', JSON.stringify(d));
 
+  // Desenvolvimento: abre sozinha com acesso direto, sem token.
+  r = await tratar(req('GET', '/api/modo'), envReal);
+  d = await r.json();
+  assert.strictEqual(r.status, 200, JSON.stringify(d));
+  r = await tratar(req('POST', '/api/acesso-direto', {}), envReal);
+  d = await r.json();
+  if (!d.producao) assert.strictEqual(r.status, 200, JSON.stringify(d));
   r = await tratar(req('GET', '/api/configurar'), envReal);
-  assert.strictEqual(r.status, 401, 'sem token trava');
+  if (d.producao) assert.strictEqual(r.status, 401, 'produção pede token');
+  else assert.strictEqual(r.status, 200, 'desenvolvimento abre sem token');
+  // Salvar sem token: recusado com mensagem do que fazer.
+  r = await tratar(req('POST', '/api/configurar', { nome: 'PASTA_BACKUP', valor: 'x' }), envReal);
+  assert.strictEqual(r.status, 401, 'salvar exige token real');
+  assert.ok((await r.json()).erro.includes('letra A'), 'mensagem diz o que fazer');
   r = await tratar(req('GET', '/api/configurar', null, 'token-admin-de-teste-local'), envReal);
   d = await r.json();
   assert.strictEqual(r.status, 200, JSON.stringify(d));
@@ -157,6 +169,18 @@ async function integracao() {
       'DATABASE_URL criptografado no banco');
     assert.strictEqual(porNome.CLOUDFLARE_ACCOUNT_ID, 'conta-teste-123');
     assert.strictEqual(porNome.PASTA_BACKUP, 'C:\\Bak', 'valor antigo preservado na renomeação');
+
+    // Divergência secret x letra A: salvar aceita o token da letra A
+    // salvo na configurar ('token-antigo' virou ADMIN_TOKEN, depois
+    // regravado acima como 'token-admin-novo-teste').
+    r = await tratar(req('POST', '/api/configurar',
+      { nome: 'PASTA_BACKUP', valor: 'C:\\Bak2' }, 'token-admin-novo-teste'), env);
+    assert.strictEqual(r.status, 200, 'aceita token da letra A: ' +
+      JSON.stringify(await r.clone().json().catch(() => ({}))));
+    r = await tratar(req('POST', '/api/configurar',
+      { nome: 'PASTA_BACKUP', valor: 'C:\\Bak3' }, 'token-errado'), env);
+    assert.strictEqual(r.status, 401, 'token errado recusado');
+    assert.ok((await r.json()).erro.includes('letra A'));
 
     // Erros claros
     r = await tratar(req('POST', '/api/configurar', { nome: 'XYZ', valor: '1' }, 'token-admin-de-teste-local'), env);

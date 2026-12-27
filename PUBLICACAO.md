@@ -18,7 +18,12 @@
   (binding `API_EXTERNA_MOTOS03` -> `motos03`).
   `node ferramentas/publicar.cjs --migrar-bindings` reaponta bindings;
   `--desligar-api` só desliga se nenhum Worker ativo depender.
-- Atenção: a letra D (`CLOUDFLARE_API_TOKEN`) da configurar do motos
-  não autenticava em 27/12/2026 (401); a publicação usou a da
-  configurar do dinka02 (mesma conta). Regravar a D do motos na tela
-  Admin → Configurações.
+- Letra D (`CLOUDFLARE_API_TOKEN`) da configurar do motos: regravada
+  em 27/12/2026 a partir da fonte válida da mesma conta (dinka02) e
+  autenticando (HTTP 200). `ferramentas/publicar.cjs` refaz isso
+  sozinho se a D voltar a falhar.
+- Admin → Configurações (0.5.1): em desenvolvimento a tela abre
+  sozinha com acesso direto (`/api/modo`, `/api/acesso-direto`), sem
+  pedir token; salvar/aplicar exige token Admin de verdade e aceita
+  o secret do Worker OU a letra A da configurar. Interruptor
+  "desenvolvimento acabou / produção" na própria tela.
