@@ -14,8 +14,10 @@ const PORTA = parseInt(process.env.PORT, 10) || 3403;
 function montarWorker() {
   const nucleo = fs.readFileSync(path.join(__dirname, 'core.cjs'), 'utf8')
     .replace(/if \(typeof module !== 'undefined'[\s\S]*$/, '');
+  const canais = fs.readFileSync(path.join(__dirname, 'canais.cjs'), 'utf8')
+    .replace(/if \(typeof module !== 'undefined'[\s\S]*?\n\}\n/, '');
   return '// Motos03 API Worker ' + VERSAO + ' — gerado por api/server.cjs (montarWorker). Não edite aqui.\n' +
-    nucleo +
+    canais + '\n' + nucleo +
     '\nexport default { fetch: (req, env) => tratar(req, env) };\n';
 }
 

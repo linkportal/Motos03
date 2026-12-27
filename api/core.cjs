@@ -14,7 +14,8 @@
 //                                  secrets do Worker via API Cloudflare)
 'use strict';
 
-const VERSAO = '0.3.0';
+const VERSAO = '0.4.0';
+const criarCanaisModulo = typeof criarCanais !== 'undefined' ? criarCanais : require('./canais.cjs').criarCanais;
 const WORKER_NOME = 'motos03-api';
 
 // Tabelas do banco `motos` (db/schema-neon.sql). Fora da lista = 404.
@@ -737,6 +738,8 @@ async function tratar(req, env) {
       return json(200, { ok: true, versao: VERSAO, database: banco, escrita: env.ADMIN_TOKEN ? 'com token Admin' : 'desligada (sem ADMIN_TOKEN)' });
     }
     if (caminho.startsWith('/api/configurar')) return await tratarConfigurar(req, env, caminho);
+    const respCanais = await criarCanaisModulo({ sql: (q, p) => sql(env, q, p), fetchImpl: fetch, ehAdmin, exigirAdmin }).tratar(req, env);
+    if (respCanais) return respCanais;
 
     const mDados = caminho.match(/^\/api\/dados\/([a-z_][a-z0-9_]*)$/);
     const mInvoke = caminho.match(/^\/api\/invoke\/([a-z0-9-]+)$/);
