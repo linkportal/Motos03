@@ -1,4 +1,5 @@
 import type { RouteObject } from "react-router-dom";
+import { useEffect } from "react";
 import { Navigate } from "react-router-dom";
 import NotFound from "../pages/NotFound";
 import Home from "../pages/home/page";
@@ -54,7 +55,7 @@ import AdminCustomerReminders from "../pages/admin/customers/reminders/page";
 import AdminPurchaseChannelSync from "../pages/admin/purchase-channels/sync/page";
 import AdminB2B from "../pages/admin/b2b/page";
 
-const routes: RouteObject[] = [
+const todasRotas: RouteObject[] = [
   {
     path: "/",
     element: <Home />,
@@ -300,5 +301,32 @@ const routes: RouteObject[] = [
     element: <NotFound />,
   },
 ];
+
+// Gestão absorvida pelo Dinka02 (27/12/2026): o Admin daqui fica
+// desativado e /admin* redireciona para o Dinka02. Reversível:
+// ADMIN_ATIVO = true religa todas as rotas (nenhuma página apagada).
+// A vitrine (/, /produtos, /produto/:id, carrinho, checkout) não muda.
+const ADMIN_ATIVO = false;
+function RedirecionarGestao() {
+  useEffect(() => {
+    window.location.replace("https://dinka02.linkportal.workers.dev/");
+  }, []);
+  return (
+    <main style={{ padding: 32, fontFamily: "system-ui" }}>
+      <h1>Gestão mudou para o Dinka02</h1>
+      <p>Produtos, categorias, pedidos, clientes, compras, financeiro
+        e canais agora são gerenciados no Dinka02.</p>
+      <a href="https://dinka02.linkportal.workers.dev/">Abrir o Dinka02</a>
+    </main>
+  );
+}
+const routes: RouteObject[] = ADMIN_ATIVO
+  ? todasRotas
+  : [
+      ...todasRotas.filter(
+        (r) => !(r.path || "").startsWith("/admin") && r.path !== "*"),
+      { path: "/admin/*", element: <RedirecionarGestao /> },
+      { path: "*", element: <NotFound /> },
+    ];
 
 export default routes;
