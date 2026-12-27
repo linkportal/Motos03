@@ -273,6 +273,16 @@ async function desligarApi() {
     { bindings: [], keep_bindings: [] });
   await cf('POST', '/workers/scripts/motos03-api/subdomain',
     { enabled: true });
+  // Secret não sai com bindings vazios no PUT: apaga um a um pela API
+  // de secrets (só os nomes são lidos; valor nunca aparece).
+  const antes = await cf('GET', '/workers/scripts/motos03-api/settings');
+  for (const b of ((antes.result && antes.result.bindings) || [])) {
+    if (b.type === 'secret_text') {
+      await cf('DELETE',
+        '/workers/scripts/motos03-api/secrets/' + encodeURIComponent(b.name));
+      console.log('secret removido do motos03-api: ' + b.name);
+    }
+  }
   const st = await cf('GET', '/workers/scripts/motos03-api/settings');
   const bindings = (st.result && st.result.bindings) || [];
   console.log('motos03-api bindings depois: ' +
