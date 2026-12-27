@@ -1,4 +1,6 @@
-// Motos03 API — núcleo compartilhado local (Node) e nuvem (Cloudflare Worker).
+// Motos03 — núcleo compartilhado local (Node) e nuvem (Cloudflare Worker
+// `motos03`, site+API no mesmo endereço, padrão nomeNN sem "-api";
+// o site oficial continua https://e-motos.net.br no GitHub Pages).
 // Sem dependências. Banco: Neon Postgres via endpoint SQL HTTP.
 // Segredos só do ambiente: DATABASE_URL e ADMIN_TOKEN (secret do Worker /
 // variável local). Nunca no código, nunca no chat, nunca na tela.
@@ -14,9 +16,9 @@
 //                                  secrets do Worker via API Cloudflare)
 'use strict';
 
-const VERSAO = '0.4.1';
+const VERSAO = '0.5.0';
 const criarCanaisModulo = typeof criarCanais !== 'undefined' ? criarCanais : require('./canais.cjs').criarCanais;
-const WORKER_NOME = 'motos03-api';
+const WORKER_NOME = 'motos03';
 
 // Tabelas do banco `motos` (db/schema-neon.sql). Fora da lista = 404.
 const TABELAS = new Set(('carts channel_sites competitor_price_history competitor_products competitors contacts cost_closings cost_revaluations crm_deals crm_interactions crm_pipeline_stages crm_tasks finance_accounts finance_transactions import_trackings marketing_posts order_headers order_items payable_installments payables payment_conditions product_categories product_channel_links product_cost_movements product_items product_skus product_suppliers product_variants product_custom_fields product_custom_values purchase_order_items purchase_orders receivable_installments receivables referrals settings stock_valuation_layers supplier_listings suppliers tax_profiles sync_history sales_channels users').split(' '));
@@ -557,7 +559,7 @@ const deB64 = (texto) => Uint8Array.from(atob(texto), (c) => c.charCodeAt(0));
 
 async function criptografarCom(material, texto) {
   const k = await chaveCrypto(material);
-  if (!k) throw erro(503, 'Servidor sem CHAVE_INTERNA nem ADMIN_TOKEN para criptografar; cadastre um desses segredos no Cloudflare (Workers & Pages → motos03-api → Settings → Variables and Secrets) e tente de novo');
+  if (!k) throw erro(503, 'Servidor sem CHAVE_INTERNA nem ADMIN_TOKEN para criptografar; cadastre um desses segredos no Cloudflare (Workers & Pages → motos03 → Settings → Variables and Secrets) e tente de novo');
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cifrado = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(texto));
   return 'enc:v1:' + paraB64(iv) + ':' + paraB64(cifrado);
@@ -667,8 +669,8 @@ async function salvarConfigurar(env, def, valorGuardado) {
 
 async function exigirAcessoConfigurar(req, env) {
   if (!env.DATABASE_URL) {
-    throw erro(503, 'A API ainda está sem DATABASE_URL no servidor (secret do Worker motos03-api). ' +
-      'Cadastre esse secret uma vez no Cloudflare (Workers & Pages → motos03-api → Settings → ' +
+    throw erro(503, 'A API ainda está sem DATABASE_URL no servidor (secret do Worker motos03). ' +
+      'Cadastre esse secret uma vez no Cloudflare (Workers & Pages → motos03 → Settings → ' +
       'Variables and Secrets → Add → Secret → DATABASE_URL, valor copiado do Neon → projeto motos → Connect). ' +
       'Depois esta tela abre e o botão Aplicar grava o resto sozinho.');
   }
@@ -763,12 +765,40 @@ async function tratarConfigurar(req, env, caminho) {
   return json(404, { erro: 'Rota não encontrada: ' + caminho });
 }
 
+
+// Raiz do Worker `motos03` (site+API, padrão nomeNN): página da loja
+// apontando para o site oficial e-motos.net.br (GitHub Pages, intacto)
+// e para a API deste mesmo endereço. Não é JSON: quem abre o endereço
+// vê a loja, não um erro.
+function paginaInicial() {
+  const html = '<!DOCTYPE html>\n<html lang="pt-BR">\n<head>\n<meta charset="utf-8">\n' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+    '<title>Motos03 — E-MotoStore</title>\n' +
+    '<meta name="description" content="Motos03: loja de motos elétricas, bikes, calçados, joias, imóveis e empilhadeiras. Site oficial em e-motos.net.br.">\n' +
+    '<style>body{font-family:system-ui,Arial,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}' +
+    'main{max-width:720px;margin:0 auto;padding:48px 20px}h1{font-size:2rem;margin:0 0 8px}' +
+    'p{line-height:1.6;color:#cbd5e1}a{color:#38bdf8}.botao{display:inline-block;background:#0284c7;' +
+    'color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;margin:12px 8px 0 0}' +
+    '.secundario{background:transparent;border:1px solid #38bdf8;color:#38bdf8}small{color:#94a3b8}</style>\n' +
+    '</head>\n<body>\n<main>\n<h1>Motos03 — E-MotoStore</h1>\n' +
+    '<p>Loja multi-departamentos: moto elétrica, bike elétrica e convencional, calçados, ' +
+    'joias, íntimos, imóveis e empilhadeiras.</p>\n' +
+    '<p><a class="botao" href="https://e-motos.net.br/">Abrir a loja (e-motos.net.br)</a>' +
+    '<a class="botao secundario" href="https://e-motos.net.br/admin">Admin da loja</a></p>\n' +
+    '<p><small>Este endereço (motos03) serve o site e a API juntos, padrão nomeNN sem "-api". ' +
+    'Versão ' + VERSAO + ' · <a href="/api/health">estado da API</a> · ' +
+    '<a href="/api/versao">versão</a></small></p>\n</main>\n</body>\n</html>\n';
+  return new Response(html, { status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+}
+
 async function tratar(req, env) {
   const url = new URL(req.url);
   const caminho = url.pathname.replace(/\/+$/, '') || '/';
   try {
     if (req.method === 'OPTIONS') return json(204, {});
-    if (caminho === '/api/versao') return json(200, { versao: VERSAO, servico: 'motos03-api' });
+    if (req.method === 'GET' && (caminho === '/' || caminho === '/index.html')) return paginaInicial();
+    if (caminho === '/api/versao') return json(200, { versao: VERSAO, servico: 'motos03' });
     if (caminho === '/api/health') {
       let banco = 'sem DATABASE_URL';
       if (env.DATABASE_URL) {

@@ -41,7 +41,7 @@ export async function callManageProducts(body: Record<string, unknown>): Promise
     return { ok: false, error: 'Sua sessão expirou. Faça login novamente e tente de novo.' };
   }
 
-  // Backend Neon: cadastro grava na API nova (motos03-api), que confere a
+  // Backend Neon: cadastro grava na API nova (Worker motos03), que confere a
   // sessão e o papel de administrador. A função antiga do Supabase gravava
   // no banco aposentado e não conhecia as colunas da revisão nova.
   const backendNeon = (import.meta.env.VITE_DATA_BACKEND as string) === 'neon';

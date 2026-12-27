@@ -1,4 +1,4 @@
-// Testes da API Motos03 0.3.0 (api/core.cjs).
+// Testes do Motos03 0.5.0 (Worker motos03 site+API, padrão nomeNN) (api/core.cjs).
 // - Unitários: sempre rodam, sem banco.
 // - Integração: só com DATABASE_URL no ambiente (projeto Neon motos,
 //   connection string só em memória — nunca impressa nem salva).
@@ -21,7 +21,7 @@ const req = (metodo, caminho, corpo, token) => new Request('http://localhost' + 
 });
 
 async function unitarios() {
-  assert.strictEqual(VERSAO, '0.3.0');
+  assert.strictEqual(VERSAO, '0.5.0');
   assert.strictEqual(CATALOGO.length, 6);
   assert.strictEqual(CATALOGO.map((c) => c.letra).join(''), 'ABCDEF');
 
@@ -43,13 +43,21 @@ async function unitarios() {
 
   // Sem DATABASE_URL: configurar responde 503 claro; versao/health ok
   let r = await tratar(req('GET', '/api/versao'), {});
-  assert.deepStrictEqual(await r.json(), { versao: '0.3.0', servico: 'motos03-api' });
+  assert.deepStrictEqual(await r.json(), { versao: '0.5.0', servico: 'motos03' });
   r = await tratar(req('GET', '/api/configurar'), {});
   assert.strictEqual(r.status, 503);
   assert.ok((await r.json()).erro.includes('DATABASE_URL'));
   r = await tratar(req('GET', '/api/dados/configurar'), {});
   assert.strictEqual(r.status, 403, 'configurar bloqueada na API genérica');
-  console.log('OK unitários: versão, catálogo A–F, padronização, criptografia, 503/403.');
+  // Raiz do Worker motos03: página da loja (não JSON), apontando p/ o
+  // site oficial e-motos.net.br, que continua intacto no GitHub Pages.
+  r = await tratar(req('GET', '/'), {});
+  assert.strictEqual(r.status, 200);
+  assert.ok((r.headers.get('content-type') || '').includes('text/html'));
+  const pagina = await r.text();
+  assert.ok(pagina.includes('https://e-motos.net.br/'), 'página aponta p/ a loja oficial');
+  assert.ok(pagina.includes('Motos03'), 'página tem a marca');
+  console.log('OK unitários: versão, catálogo A–F, padronização, criptografia, 503/403, raiz HTML.');
 }
 
 async function integracao() {
@@ -161,7 +169,7 @@ async function integracao() {
     d = await r.json();
     assert.strictEqual(r.status, 200, JSON.stringify(d));
     assert.deepStrictEqual(d.aplicados, ['DATABASE_URL', 'ADMIN_TOKEN', 'CHAVE_INTERNA']);
-    assert.ok(chamadasCf[0].includes('/accounts/conta-teste-123/workers/scripts/motos03-api/secrets'));
+    assert.ok(chamadasCf[0].includes('/accounts/conta-teste-123/workers/scripts/motos03/secrets'));
 
     // Token Cloudflare inválido: erro fixo e claro, sem vazar valor
     await tratar(req('POST', '/api/configurar',

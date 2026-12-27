@@ -27,7 +27,7 @@ interface Chave {
 
 const API_BASE = (
   (import.meta.env.VITE_MOTOS_API_URL as string) ||
-  'https://motos03-api.linkportal.workers.dev'
+  'https://motos03.linkportal.workers.dev'
 ).replace(/\/+$/, '');
 
 export default function AdminConfiguracoes() {

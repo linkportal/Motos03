@@ -114,7 +114,7 @@ function materialCanais(env) {
 async function chaveCanais(env) {
   const material = materialCanais(env);
   if (!material) {
-    throw erroCanais(503, 'Servidor sem ADMIN_TOKEN e/ou DATABASE_URL: não dá para criptografar a credencial do canal. Cadastre os dois secrets do Worker motos03-api e tente de novo.');
+    throw erroCanais(503, 'Servidor sem ADMIN_TOKEN e/ou DATABASE_URL: não dá para criptografar a credencial do canal. Cadastre os dois secrets do Worker motos03 e tente de novo.');
   }
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(material));
   return crypto.subtle.importKey('raw', hash, 'AES-GCM', false, ['encrypt', 'decrypt']);
