@@ -19,7 +19,7 @@
 //   POST /api/modo                (interruptor, só token Admin real)
 'use strict';
 
-const VERSAO = '0.5.1';
+const VERSAO = '0.5.2';
 const criarCanaisModulo = typeof criarCanais !== 'undefined' ? criarCanais : require('./canais.cjs').criarCanais;
 const WORKER_NOME = 'motos03';
 
@@ -951,6 +951,104 @@ function paginaInicial() {
     headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 }
 
+// =====================================================================
+// Backup do banco (admin-backup migrado do Supabase para o Neon).
+// Antes esta tela chamava a Edge Function do Supabase antigo e
+// exportava dados velhos (46 tabelas). Agora exporta TODAS as tabelas
+// do Neon motos, menos configurar/configuracoes (chaves nunca vão no
+// arquivo; elas se recadastram na tela Configurações A–F).
+// Acesso: token Admin de verdade OU acesso direto de desenvolvimento
+// (produção ligada = só token). Uma consulta só por ação, para não
+// estourar o limite de subrequests do Worker.
+async function tabelasBackup(env) {
+  const rows = await sql(env,
+    "select table_name from information_schema.tables where table_schema='public' " +
+    "and table_name not in ('configurar','configuracoes') order by table_name", []);
+  return rows.map((r) => r.table_name).filter((t) => IDENT.test(t));
+}
+function achatarLinha(linha) {
+  const { dados, ...resto } = linha || {};
+  const extras = dados && typeof dados === 'object' ? dados : {};
+  const saida = { ...extras };
+  for (const [k, v] of Object.entries(resto)) if (v !== null && v !== undefined) saida[k] = v;
+  return saida;
+}
+async function adminBackup(req, env, corpo) {
+  const autorizado = (await ehAdminRealConfigurar(req, env)) || (await ehAcessoDireto(req, env));
+  if (!autorizado)
+    throw erro(401, 'Backup exige Admin: em desenvolvimento a tela abre sozinha com acesso ' +
+      'direto; em produção, cole o token do Admin (letra A) e tente de novo.');
+  const acao = corpo && corpo.action;
+  const tabelas = await tabelasBackup(env);
+  if (acao === 'diagnose') {
+    const partes = tabelas.map((t) =>
+      "select '" + t + "' as tabela, count(*)::int as n from " + t);
+    const rows = await sql(env, partes.join(' union all '), []);
+    return { ok: true, tables: rows.map((r) => ({ table: r.tabela, count: r.n })) };
+  }
+  if (acao === 'export') {
+    const partes = tabelas.map((t) =>
+      "select '" + t + "' as tabela, coalesce(json_agg(row_to_json(x)),'[]'::json) as linhas from " + t + ' x');
+    const rows = await sql(env, partes.join(' union all '), []);
+    const tables = {};
+    const summary = {};
+    for (const r of rows) {
+      const linhas = (r.linhas || []).map(achatarLinha);
+      tables[r.tabela] = linhas;
+      summary[r.tabela] = linhas.length;
+    }
+    const total = Object.values(summary).reduce((s, n) => s + n, 0);
+    const payload = {
+      app: 'motos03-backup', version: 2, created_at: new Date().toISOString(),
+      origem: 'Neon projeto motos (banco atual do site)',
+      fora_do_arquivo: ['configurar (chaves A–F: recadastrar em Admin → Configurações)'],
+      tables,
+    };
+    // Registra a data do último backup para a tela mostrar (settings).
+    try {
+      await sql(env,
+        'insert into settings (id, key, value, updated_at) values ' +
+        "((select coalesce(max(id),0)+1 from settings), 'backup_last_export', $1::jsonb, now()) " +
+        'on conflict (key) do update set value = excluded.value, updated_at = now()',
+        [JSON.stringify({ at: payload.created_at, rows: total, tables: tabelas.length })]);
+    } catch { /* informativo: não impede o backup */ }
+    return { ok: true, payload, summary, errors: {}, total_rows: total,
+      readable_tables: tabelas.length, total_tables: tabelas.length };
+  }
+  if (acao === 'import') {
+    const payload = corpo.payload || {};
+    const entrada = payload.tables || {};
+    const results = {};
+    for (const tabela of tabelas) {
+      const linhas = entrada[tabela];
+      if (!Array.isArray(linhas) || !linhas.length) continue;
+      try {
+        const cols = await colunas(env, tabela);
+        const preparadas = linhas.map((linha) => {
+          const campos = separar(cols, linha);
+          if (campos.dados) campos.dados = JSON.parse(campos.dados);
+          else if (cols.has('dados')) campos.dados = {}; // coluna NOT NULL
+          return campos;
+        });
+        const nomes = [...new Set(preparadas.flatMap((l) => Object.keys(l)))];
+        const sets = nomes.filter((n) => n !== 'id')
+          .map((n) => n + ' = excluded.' + n).join(', ');
+        const conflito = cols.has('id') && sets
+          ? ' on conflict (id) do update set ' + sets : '';
+        await sql(env,
+          'insert into ' + tabela + ' select * from jsonb_populate_recordset(null::' +
+          tabela + ', $1::jsonb)' + conflito,
+          [JSON.stringify(preparadas)]);
+        results[tabela] = { inserted: linhas.length };
+      } catch (e) {
+        results[tabela] = { inserted: 0, error: e.message };
+      }
+    }
+    return { ok: true, results };
+  }
+  throw erro(400, 'Ação de backup inválida: use export, import ou diagnose.');
+}
+
 async function tratar(req, env) {
   const url = new URL(req.url);
   const caminho = url.pathname.replace(/\/+$/, '') || '/';
@@ -977,6 +1075,14 @@ async function tratar(req, env) {
 
     if (mInvoke) {
       // Edge Functions do Supabase viram rotas aqui uma a uma (ver MIGRACAO-NEON.md).
+      if (mInvoke[1] === 'admin-backup') {
+        const corpo = await req.json().catch(() => ({}));
+        try {
+          return json(200, await adminBackup(req, env, corpo));
+        } catch (e) {
+          return json(e.status || 500, { ok: false, error: e.message || 'Erro interno' });
+        }
+      }
       if (mInvoke[1] === 'manage-products') {
         const corpo = await req.json().catch(() => ({}));
         try {
@@ -1025,5 +1131,5 @@ async function tratar(req, env) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { tratar, VERSAO, TABELAS, PUBLICAS,
     _teste: { CATALOGO, padronizarNome, criptografarCom, descriptografarCom,
-      estadoModo, ehAcessoDireto, ehAdminRealConfigurar } };
+      estadoModo, ehAcessoDireto, ehAdminRealConfigurar, adminBackup, achatarLinha } };
 }

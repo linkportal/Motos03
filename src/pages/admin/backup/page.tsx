@@ -475,7 +475,26 @@ export default function AdminBackup() {
           )}
         </section>
 
-        {/* Código do projeto */}
+        {/* Código do projeto: zip direto do GitHub (versão publicada) */}
+        <section className="bg-background-50 border border-background-200/70 rounded-xl p-5 mb-6">
+          <h2 className="font-heading font-semibold text-foreground-900 text-base mb-1">
+            Backup do código (.zip do GitHub)
+          </h2>
+          <p className="text-xs text-foreground-500 mb-3 leading-relaxed">
+            Baixa o código exatamente como está publicado no GitHub (linkportal/Motos03).
+            Guarde junto do backup do banco: código + banco = site de volta.
+            Para voltar uma versão, o GitHub também guarda cada publicação (commits).
+          </p>
+          <a
+            href="https://github.com/linkportal/Motos03/archive/refs/heads/main.zip"
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-primary-500 text-background-50 text-sm font-semibold rounded-lg hover:bg-primary-600 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <span className="w-4 h-4 flex items-center justify-center"><i className="ri-file-zip-line"></i></span>
+            Baixar código (.zip)
+          </a>
+        </section>
+
+        {/* Código do projeto (agente local, quando estiver rodando) */}
         <CodeBackupCard />
       </div>
     </AdminLayout>

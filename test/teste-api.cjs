@@ -1,4 +1,4 @@
-// Testes do Motos03 0.5.1 (Worker motos03 site+API, padrão nomeNN) (api/core.cjs).
+// Testes do Motos03 0.5.2 (Worker motos03 site+API, padrão nomeNN) (api/core.cjs).
 // - Unitários: sempre rodam, sem banco.
 // - Integração: só com DATABASE_URL no ambiente (projeto Neon motos,
 //   connection string só em memória — nunca impressa nem salva).
@@ -21,7 +21,7 @@ const req = (metodo, caminho, corpo, token) => new Request('http://localhost' + 
 });
 
 async function unitarios() {
-  assert.strictEqual(VERSAO, '0.5.1');
+  assert.strictEqual(VERSAO, '0.5.2');
   assert.strictEqual(CATALOGO.length, 6);
   assert.strictEqual(CATALOGO.map((c) => c.letra).join(''), 'ABCDEF');
 
@@ -43,7 +43,7 @@ async function unitarios() {
 
   // Sem DATABASE_URL: configurar responde 503 claro; versao/health ok
   let r = await tratar(req('GET', '/api/versao'), {});
-  assert.deepStrictEqual(await r.json(), { versao: '0.5.1', servico: 'motos03' });
+  assert.deepStrictEqual(await r.json(), { versao: '0.5.2', servico: 'motos03' });
   r = await tratar(req('GET', '/api/configurar'), {});
   assert.strictEqual(r.status, 503);
   assert.ok((await r.json()).erro.includes('DATABASE_URL'));

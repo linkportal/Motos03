@@ -27,3 +27,11 @@
   pedir token; salvar/aplicar exige token Admin de verdade e aceita
   o secret do Worker OU a letra A da configurar. Interruptor
   "desenvolvimento acabou / produção" na própria tela.
+- Admin → Backup (0.5.2, 27/12/2026): o backup do BD foi migrado do
+  Supabase antigo para o Neon — `POST /api/invoke/admin-backup`
+  (export/import/diagnose) exporta as 52 tabelas do Neon motos
+  (995 registros em 27/12), menos a `configurar` (chaves A–F nunca
+  vão no arquivo). Antes a tela exportava o banco velho (46 tabelas).
+  A mesma tela baixa o zip do código do GitHub. Backup completo
+  guardado na máquina do Renato em `Motos03\_Bak\backup-completo-2026-12-27\`
+  (BD + código + COMO-RESTAURAR.md).

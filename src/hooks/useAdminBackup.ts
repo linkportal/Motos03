@@ -1,6 +1,44 @@
 import { useState, useCallback, useEffect } from 'react';
-import supabase from '@/lib/supabase';
-import { extractFunctionError } from '@/lib/db/utils';
+// Backup migrado do Supabase para o Neon (27/12/2026): antes esta tela
+// chamava a Edge Function do banco antigo e exportava dados velhos.
+// Agora fala com a API do Motos03 (Worker motos03), que exporta todas
+// as tabelas do Neon motos, menos a configurar (chaves A–F).
+const API_BASE = (
+  (import.meta.env.VITE_MOTOS_API_URL as string) ||
+  'https://motos03.linkportal.workers.dev'
+).replace(/\/+$/, '');
+
+let passeDireto = '';
+async function chamarBackup(corpo: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const montar = (): Record<string, string> => {
+    const h: Record<string, string> = { 'Content-Type': 'application/json' };
+    try {
+      const token = sessionStorage.getItem('motos-admin-token');
+      if (token) h['X-Admin-Token'] = token;
+    } catch { /* sem sessionStorage */ }
+    if (passeDireto) h['X-Acesso-Desenvolvimento'] = passeDireto;
+    return h;
+  };
+  let r = await fetch(API_BASE + '/api/invoke/admin-backup', {
+    method: 'POST', headers: montar(), body: JSON.stringify(corpo),
+  });
+  if (r.status === 401 && !passeDireto) {
+    // Desenvolvimento: pede o acesso direto sozinho e tenta de novo.
+    const rp = await fetch(API_BASE + '/api/acesso-direto', { method: 'POST' }).catch(() => null);
+    const dp = rp ? await rp.json().catch(() => null) : null;
+    if (dp?.acesso) {
+      passeDireto = String(dp.acesso);
+      r = await fetch(API_BASE + '/api/invoke/admin-backup', {
+        method: 'POST', headers: montar(), body: JSON.stringify(corpo),
+      });
+    }
+  }
+  const d = (await r.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!r.ok || !d?.ok) {
+    throw new Error(String(d?.error || d?.erro || ('API Motos03 HTTP ' + r.status)));
+  }
+  return d;
+}
 
 export type BackupSummary = Record<string, number>;
 export type RestoreResult = Record<string, { inserted: number; error?: string }>;
@@ -35,10 +73,10 @@ export interface LastBackupInfo {
 /** Chave usada na tabela `settings` para guardar quando foi o último backup. */
 const LAST_BACKUP_KEY = 'backup_last_export';
 
-function parseLastBackup(raw: string | null | undefined): LastBackupInfo | null {
+function parseLastBackup(raw: unknown): LastBackupInfo | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Partial<LastBackupInfo>;
+    const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Partial<LastBackupInfo>;
     if (!parsed?.at) return null;
     return {
       at: String(parsed.at),
@@ -50,7 +88,7 @@ function parseLastBackup(raw: string | null | undefined): LastBackupInfo | null 
   }
 }
 
-/** Gera e restaura backups completos do banco via Edge Function `admin-backup`. */
+/** Gera e restaura backups completos do banco Neon via API `admin-backup`. */
 export function useAdminBackup() {
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -60,13 +98,13 @@ export function useAdminBackup() {
 
   const loadLastBackup = useCallback(async () => {
     try {
-      const { data, error: err } = await supabase
-        .from('settings')
-        .select('value')
-        .eq('key', LAST_BACKUP_KEY)
-        .maybeSingle();
-      if (err) return;
-      setLastBackup(parseLastBackup((data as { value?: string } | null)?.value));
+      const r = await fetch(API_BASE + '/api/dados/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ acao: 'select', eq: { key: LAST_BACKUP_KEY }, maybeSingle: true }),
+      });
+      const row = (await r.json().catch(() => null)) as { value?: unknown } | null;
+      setLastBackup(parseLastBackup(row?.value));
     } catch {
       // sem data registrada ainda
     }
@@ -78,16 +116,8 @@ export function useAdminBackup() {
 
   const recordBackup = useCallback(
     async (rows: number, tables: number): Promise<void> => {
-      const info: LastBackupInfo = { at: new Date().toISOString(), rows, tables };
-      setLastBackup(info);
-      try {
-        await supabase.from('settings').upsert(
-          { key: LAST_BACKUP_KEY, value: JSON.stringify(info), updated_at: new Date().toISOString() },
-          { onConflict: 'key' },
-        );
-      } catch {
-        // o registro é informativo: falhar aqui não deve impedir o backup
-      }
+      // O servidor registra a data em settings durante o export.
+      setLastBackup({ at: new Date().toISOString(), rows, tables });
     },
     [],
   );
@@ -99,11 +129,7 @@ export function useAdminBackup() {
     setExporting(true);
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-backup', {
-        body: { action: 'export' },
-      });
-      if (fnErr) throw new Error(await extractFunctionError(fnErr));
-      const d = data as {
+      const d = (await chamarBackup({ action: 'export' })) as {
         ok?: boolean;
         payload?: BackupFile;
         summary?: BackupSummary;
@@ -147,11 +173,8 @@ export function useAdminBackup() {
     setImporting(true);
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-backup', {
-        body: { action: 'import', payload },
-      });
-      if (fnErr) throw new Error(await extractFunctionError(fnErr));
-      const d = data as { ok?: boolean; results?: RestoreResult; error?: string };
+      const d = (await chamarBackup({ action: 'import', payload })) as {
+        ok?: boolean; results?: RestoreResult; error?: string };
       if (!d?.ok) throw new Error(d?.error || 'Falha ao restaurar o backup.');
       return d.results || {};
     } catch (e) {
@@ -166,11 +189,8 @@ export function useAdminBackup() {
     setDiagnosing(true);
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-backup', {
-        body: { action: 'diagnose' },
-      });
-      if (fnErr) throw new Error(await extractFunctionError(fnErr));
-      const d = data as { ok?: boolean; tables?: DiagnoseRow[]; error?: string };
+      const d = (await chamarBackup({ action: 'diagnose' })) as {
+        ok?: boolean; tables?: DiagnoseRow[]; error?: string };
       if (!d?.ok) throw new Error(d?.error || 'Falha ao verificar o backup.');
       return d.tables || [];
     } catch (e) {
