@@ -6,6 +6,7 @@ import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import {
   ACESSO_DESENVOLVIMENTO_EVENT,
   consultarModo,
+  garantirPasseDesenvolvimento,
   limparPasseDesenvolvimento,
   passeDesenvolvimentoValido,
 } from '@/lib/acessoDesenvolvimento';
@@ -46,6 +47,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const aoMudarPasse = () => setAcessoDesenvolvimento(passeDesenvolvimentoValido());
     window.addEventListener(ACESSO_DESENVOLVIMENTO_EVENT, aoMudarPasse);
+    garantirPasseDesenvolvimento();
     if (passeDesenvolvimentoValido()) {
       consultarModo().then((modo) => {
         if (modo?.producao) limparPasseDesenvolvimento();

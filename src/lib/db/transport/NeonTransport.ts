@@ -1,5 +1,5 @@
 import type { IDataTransport, QueryOptions } from './IDataTransport';
-import { API_BASE_MOTOS, headersAcessoAdmin } from '@/lib/acessoDesenvolvimento';
+import { API_BASE_MOTOS, garantirPasseDesenvolvimento, headersAcessoAdmin } from '@/lib/acessoDesenvolvimento';
 import { headersSessaoUsuario } from '@/lib/sessaoUsuario';
 
 /**
@@ -21,6 +21,7 @@ export class NeonTransport implements IDataTransport {
   private base = API_BASE_MOTOS;
 
   private async chamar(caminho: string, corpo?: Record<string, unknown>): Promise<unknown> {
+    await garantirPasseDesenvolvimento();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...headersAcessoAdmin(),

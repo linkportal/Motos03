@@ -1,4 +1,4 @@
-import { API_BASE_MOTOS, headersAcessoAdmin } from '@/lib/acessoDesenvolvimento';
+import { API_BASE_MOTOS, garantirPasseDesenvolvimento, headersAcessoAdmin } from '@/lib/acessoDesenvolvimento';
 import { headersSessaoUsuario } from '@/lib/sessaoUsuario';
 
 /**
@@ -36,6 +36,7 @@ async function chamarApi(
   corpo: Record<string, unknown>,
 ): Promise<{ dados: any; erro: ErroApiNeon | null; status: number }> {
   try {
+    await garantirPasseDesenvolvimento();
     const sessao = await headersSessaoUsuario();
     const r = await fetch(API_BASE_MOTOS + caminho, {
       method: 'POST',

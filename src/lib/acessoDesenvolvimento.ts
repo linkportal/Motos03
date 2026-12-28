@@ -108,6 +108,34 @@ export async function consultarModo(): Promise<ModoProjeto | null> {
  * Pede o passe à API e guarda na sessão. Devolve null se deu certo
  * ou a mensagem de erro (fixa, para mostrar na tela).
  */
+let garantindoPasse: Promise<void> | null = null;
+
+/**
+ * Nas telas do Admin, em desenvolvimento, pede o passe sozinha ao
+ * abrir (igual ao Dinka02): quem entra pelo login real, sem clicar
+ * no botão "Acesso direto", também lê as tabelas protegidas
+ * (contatos, financeiro, B2B, WhatsApp) em vez de ver tela vazia
+ * ou erro de permissão. Fora do /admin não pede nada; em produção
+ * a API recusa e nada muda.
+ */
+export function garantirPasseDesenvolvimento(): Promise<void> {
+  if (passeDesenvolvimentoValido()) return Promise.resolve();
+  try {
+    if (!window.location.pathname.startsWith('/admin')) return Promise.resolve();
+  } catch {
+    return Promise.resolve();
+  }
+  if (!garantindoPasse) {
+    garantindoPasse = (async () => {
+      const modo = await consultarModo();
+      if (modo?.acessoDireto && !passeDesenvolvimentoValido()) {
+        await obterPasseDesenvolvimento();
+      }
+    })().finally(() => { garantindoPasse = null; });
+  }
+  return garantindoPasse;
+}
+
 export async function obterPasseDesenvolvimento(): Promise<string | null> {
   try {
     const r = await fetch(API_BASE_MOTOS + '/api/acesso-direto', {
