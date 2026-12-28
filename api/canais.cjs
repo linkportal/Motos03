@@ -901,7 +901,10 @@ function criarCanais(deps) {
     if (!ehEstado && !ehCredencial && !ehSync) return null;
     try {
       if (req.method === 'OPTIONS') return jsonCanais(204, {});
-      exigirAdmin(req, ambiente);
+      // await: no core, exigirAdmin também aceita o passe de
+      // desenvolvimento (conferência assíncrona). Sem await, a
+      // recusa viraria promessa solta e a rota abriria sem Admin.
+      await exigirAdmin(req, ambiente);
       if (ehEstado) {
         if (req.method !== 'GET') return jsonCanais(405, { ok: false, erro: 'Use GET em /api/canais/estado' });
         return jsonCanais(200, await estado(ambiente));

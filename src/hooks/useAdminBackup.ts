@@ -1,4 +1,9 @@
 import { useState, useCallback, useEffect } from 'react';
+import {
+  guardarPasseDesenvolvimento,
+  headersAcessoAdmin,
+  lerPasseDesenvolvimento,
+} from '@/lib/acessoDesenvolvimento';
 // Backup migrado do Supabase para o Neon (27/12/2026): antes esta tela
 // chamava a Edge Function do banco antigo e exportava dados velhos.
 // Agora fala com a API do Motos03 (Worker motos03), que exporta todas
@@ -8,26 +13,20 @@ const API_BASE = (
   'https://motos03.linkportal.workers.dev'
 ).replace(/\/+$/, '');
 
-let passeDireto = '';
 async function chamarBackup(corpo: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const montar = (): Record<string, string> => {
-    const h: Record<string, string> = { 'Content-Type': 'application/json' };
-    try {
-      const token = sessionStorage.getItem('motos-admin-token');
-      if (token) h['X-Admin-Token'] = token;
-    } catch { /* sem sessionStorage */ }
-    if (passeDireto) h['X-Acesso-Desenvolvimento'] = passeDireto;
-    return h;
-  };
+  const montar = (): Record<string, string> => ({
+    'Content-Type': 'application/json',
+    ...headersAcessoAdmin(),
+  });
   let r = await fetch(API_BASE + '/api/invoke/admin-backup', {
     method: 'POST', headers: montar(), body: JSON.stringify(corpo),
   });
-  if (r.status === 401 && !passeDireto) {
+  if (r.status === 401 && !lerPasseDesenvolvimento()) {
     // Desenvolvimento: pede o acesso direto sozinho e tenta de novo.
     const rp = await fetch(API_BASE + '/api/acesso-direto', { method: 'POST' }).catch(() => null);
     const dp = rp ? await rp.json().catch(() => null) : null;
     if (dp?.acesso) {
-      passeDireto = String(dp.acesso);
+      guardarPasseDesenvolvimento(String(dp.acesso));
       r = await fetch(API_BASE + '/api/invoke/admin-backup', {
         method: 'POST', headers: montar(), body: JSON.stringify(corpo),
       });

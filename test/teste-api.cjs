@@ -1,4 +1,4 @@
-// Testes do Motos03 0.5.2 (Worker motos03 site+API, padrão nomeNN) (api/core.cjs).
+// Testes do Motos03 0.5.3 (Worker motos03 site+API, padrão nomeNN) (api/core.cjs).
 // - Unitários: sempre rodam, sem banco.
 // - Integração: só com DATABASE_URL no ambiente (projeto Neon motos,
 //   connection string só em memória — nunca impressa nem salva).
@@ -21,7 +21,7 @@ const req = (metodo, caminho, corpo, token) => new Request('http://localhost' + 
 });
 
 async function unitarios() {
-  assert.strictEqual(VERSAO, '0.5.2');
+  assert.strictEqual(VERSAO, '0.5.3');
   assert.strictEqual(CATALOGO.length, 6);
   assert.strictEqual(CATALOGO.map((c) => c.letra).join(''), 'ABCDEF');
 
@@ -43,7 +43,7 @@ async function unitarios() {
 
   // Sem DATABASE_URL: configurar responde 503 claro; versao/health ok
   let r = await tratar(req('GET', '/api/versao'), {});
-  assert.deepStrictEqual(await r.json(), { versao: '0.5.2', servico: 'motos03' });
+  assert.deepStrictEqual(await r.json(), { versao: '0.5.3', servico: 'motos03' });
   r = await tratar(req('GET', '/api/configurar'), {});
   assert.strictEqual(r.status, 503);
   assert.ok((await r.json()).erro.includes('DATABASE_URL'));
@@ -57,7 +57,51 @@ async function unitarios() {
   const pagina = await r.text();
   assert.ok(pagina.includes('https://e-motos.net.br/'), 'página aponta p/ a loja oficial');
   assert.ok(pagina.includes('Motos03'), 'página tem a marca');
-  console.log('OK unitários: versão, catálogo A–F, padronização, criptografia, 503/403, raiz HTML.');
+  // Acesso direto de desenvolvimento valendo nas chamadas Admin:
+  // sem banco o modo é desenvolvimento; com ADMIN_TOKEN a API emite
+  // o passe e ele libera leitura/escrita/canais/cadastro (a chamada
+  // só para no 503 de DATABASE_URL, não no 401). Sem passe = 401.
+  const envDev = { ADMIN_TOKEN: 'token-admin-de-teste-local' };
+  const reqPasse = (metodo, caminho, corpo, passe) => new Request('http://localhost' + caminho, {
+    method: metodo,
+    headers: { 'Content-Type': 'application/json', ...(passe ? { 'X-Acesso-Desenvolvimento': passe } : {}) },
+    body: corpo ? JSON.stringify(corpo) : undefined,
+  });
+  r = await tratar(req('GET', '/api/modo'), envDev);
+  assert.deepStrictEqual(
+    (({ producao, desenvolvimento, acessoDireto }) => ({ producao, desenvolvimento, acessoDireto }))(await r.json()),
+    { producao: false, desenvolvimento: true, acessoDireto: true });
+  r = await tratar(req('POST', '/api/acesso-direto', {}), envDev);
+  assert.strictEqual(r.status, 200);
+  const passe = (await r.json()).acesso;
+  assert.ok(passe, 'passe emitido');
+  // Leitura de tabela não pública: sem passe 401, com passe passa da auth.
+  r = await tratar(reqPasse('POST', '/api/dados/contacts', { acao: 'select' }), envDev);
+  assert.strictEqual(r.status, 401, 'sem passe não lê tabela Admin');
+  r = await tratar(reqPasse('POST', '/api/dados/contacts', { acao: 'select' }, passe), envDev);
+  assert.strictEqual(r.status, 503, 'com passe passa da auth (para no banco ausente)');
+  // Escrita: idem.
+  r = await tratar(reqPasse('POST', '/api/dados/contacts', { acao: 'insert', dados: {} }), envDev);
+  assert.strictEqual(r.status, 401, 'sem passe não escreve');
+  r = await tratar(reqPasse('POST', '/api/dados/contacts', { acao: 'insert', dados: {} }, passe), envDev);
+  assert.strictEqual(r.status, 503, 'com passe a escrita passa da auth');
+  // Passe adulterado não vale.
+  r = await tratar(reqPasse('POST', '/api/dados/contacts', { acao: 'select' }, passe + 'x'), envDev);
+  assert.strictEqual(r.status, 401, 'passe adulterado recusado');
+  // Canais e cadastro de produtos aceitam o passe.
+  r = await tratar(reqPasse('GET', '/api/canais/estado'), envDev);
+  assert.strictEqual(r.status, 401, 'canais sem passe = 401');
+  r = await tratar(reqPasse('GET', '/api/canais/estado', null, passe), envDev);
+  assert.strictEqual(r.status, 503, 'canais com passe passa da auth');
+  r = await tratar(reqPasse('POST', '/api/invoke/manage-products', { action: 'x' }), envDev);
+  assert.strictEqual(r.status, 401, 'cadastro sem passe/sessão = 401');
+  r = await tratar(reqPasse('POST', '/api/invoke/manage-products', { action: 'x' }, passe), envDev);
+  assert.strictEqual(r.status, 503, 'cadastro com passe passa da auth');
+  // Mas salvar chave e o interruptor de produção seguem só com token real.
+  r = await tratar(reqPasse('POST', '/api/modo', { producao: true }, passe), envDev);
+  assert.strictEqual(r.status, 401, 'passe não liga produção');
+
+  console.log('OK unitários: versão, catálogo A–F, padronização, criptografia, 503/403, raiz HTML, passe de desenvolvimento nas chamadas Admin.');
 }
 
 async function integracao() {

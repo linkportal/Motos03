@@ -17,9 +17,16 @@
 //   GET  /api/modo                (desenvolvimento ou produção)
 //   POST /api/acesso-direto       (passe sem senha, só desenvolvimento)
 //   POST /api/modo                (interruptor, só token Admin real)
+//
+// Acesso direto de desenvolvimento: o passe (header
+// X-Acesso-Desenvolvimento, emitido por /api/acesso-direto) vale como
+// Admin nas chamadas do Admin — leitura/escrita em /api/dados, canais,
+// manage-products e backup — enquanto a produção estiver desligada.
+// Salvar chave, aplicar nas plataformas e o interruptor de produção
+// continuam exigindo o token Admin de verdade (letra A).
 'use strict';
 
-const VERSAO = '0.5.2';
+const VERSAO = '0.5.3';
 const criarCanaisModulo = typeof criarCanais !== 'undefined' ? criarCanais : require('./canais.cjs').criarCanais;
 const WORKER_NOME = 'motos03';
 
@@ -93,6 +100,21 @@ function ehAdmin(req, env) {
 function exigirAdmin(req, env) {
   if (!env.ADMIN_TOKEN) throw erro(503, 'ADMIN_TOKEN não configurado no servidor; escrita desligada');
   if (!ehAdmin(req, env)) throw erro(401, 'Token Admin ausente ou inválido');
+}
+
+// Admin de verdade OU passe de desenvolvimento válido (produção
+// desligada). ehAcessoDireto é declarado mais abaixo neste arquivo
+// (function declaration: vale aqui também) e confere assinatura,
+// validade e o modo a cada chamada.
+async function ehAdminOuDesenvolvimento(req, env) {
+  return ehAdmin(req, env) || await ehAcessoDireto(req, env);
+}
+
+async function exigirAdminOuDesenvolvimento(req, env) {
+  if (await ehAdminOuDesenvolvimento(req, env)) return;
+  if (!env.ADMIN_TOKEN) throw erro(503, 'ADMIN_TOKEN não configurado no servidor; escrita desligada');
+  throw erro(401, 'Token Admin ausente ou inválido. Em desenvolvimento, entre pelo botão ' +
+    '"Acesso direto (desenvolvimento)" na tela de login; em produção, faça login como administrador.');
 }
 
 function validarTabela(tabela) {
@@ -235,10 +257,12 @@ async function garantirColunasCadastro(env) {
   colunasCadastroProntas = true;
 }
 
-// Escrita do cadastro: token Admin OU sessão do login atual conferida no
-// provedor de autenticação + papel admin em contacts (user_id).
+// Escrita do cadastro: token Admin OU passe de desenvolvimento OU sessão
+// do login atual conferida no provedor de autenticação + papel admin em
+// contacts (user_id).
 async function exigirCadastro(req, env) {
   if (ehAdmin(req, env)) return;
+  if (await ehAcessoDireto(req, env)) return;
   const userToken = req.headers.get('x-user-token');
   const apikey = req.headers.get('apikey');
   const authUrl = req.headers.get('x-auth-url') || '';
@@ -269,8 +293,9 @@ const numeroOuNulo = (v) => {
 };
 
 async function manageProducts(req, env, body) {
-  await garantirColunasCadastro(env);
+  // Autentica ANTES de qualquer DDL no banco.
   await exigirCadastro(req, env);
+  await garantirColunasCadastro(env);
   const action = String(body.action || '');
   const store_code = String(body.store_code || 'moto');
   const buildProduct = (p) => ({
@@ -1067,7 +1092,7 @@ async function tratar(req, env) {
     const respModo = await tratarModoAcesso(req, env, caminho);
     if (respModo) return respModo;
     if (caminho.startsWith('/api/configurar')) return await tratarConfigurar(req, env, caminho);
-    const respCanais = await criarCanaisModulo({ sql: (q, p) => sql(env, q, p), fetchImpl: fetch, ehAdmin, exigirAdmin }).tratar(req, env);
+    const respCanais = await criarCanaisModulo({ sql: (q, p) => sql(env, q, p), fetchImpl: fetch, ehAdmin, exigirAdmin: exigirAdminOuDesenvolvimento }).tratar(req, env);
     if (respCanais) return respCanais;
 
     const mDados = caminho.match(/^\/api\/dados\/([a-z_][a-z0-9_]*)$/);
@@ -1100,9 +1125,10 @@ async function tratar(req, env) {
     const corpo = req.method === 'GET' ? {} : await req.json().catch(() => ({}));
 
     if (req.method === 'GET' || corpo.acao === 'select') {
-      const admin = ehAdmin(req, env);
+      const admin = await ehAdminOuDesenvolvimento(req, env);
       if (!PUBLICAS.has(tabela) && !admin) {
-        throw erro(401, 'Leitura desta tabela exige token Admin');
+        throw erro(401, 'Leitura desta tabela exige token Admin ou, em desenvolvimento, ' +
+          'o acesso direto da tela de login');
       }
       const op = Object.assign({}, corpo, { admin });
       if (req.method === 'GET') {
@@ -1118,7 +1144,7 @@ async function tratar(req, env) {
       return json(200, corpo.maybeSingle ? (rows[0] || null) : rows);
     }
 
-    exigirAdmin(req, env);
+    await exigirAdminOuDesenvolvimento(req, env);
     if (corpo.acao === 'insert') return json(200, await inserir(env, tabela, corpo.dados));
     if (corpo.acao === 'update') return json(200, await atualizar(env, tabela, corpo.dados, corpo.match));
     if (corpo.acao === 'delete') return json(200, await excluir(env, tabela, corpo.match));

@@ -3,6 +3,12 @@ import { User, Session } from '@supabase/supabase-js';
 import supabase, { AUTH_SESSION_LOST_EVENT, clearAuthStorage } from '@/lib/supabase';
 import { ProfileRepository } from '@/lib/db/repository/ProfileRepository';
 import { SupabaseTransport } from '@/lib/db/transport/SupabaseTransport';
+import {
+  ACESSO_DESENVOLVIMENTO_EVENT,
+  consultarModo,
+  limparPasseDesenvolvimento,
+  passeDesenvolvimentoValido,
+} from '@/lib/acessoDesenvolvimento';
 
 interface AuthState {
   user: User | null;
@@ -12,6 +18,8 @@ interface AuthState {
 }
 
 interface AuthContextType extends AuthState {
+  /** Passe de desenvolvimento válido nesta sessão (Admin sem senha). */
+  acessoDesenvolvimento: boolean;
   signUp: (email: string, password: string, name: string) => Promise<{ error: string | null }>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
@@ -28,6 +36,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loading: true,
     isAdmin: false,
   });
+  // Acesso direto de desenvolvimento: começa pelo passe guardado na
+  // sessão (abre o Admin ao recarregar, sem esperar rede) e é
+  // revogado se a API disser que o projeto entrou em produção.
+  const [acessoDesenvolvimento, setAcessoDesenvolvimento] = useState<boolean>(
+    () => passeDesenvolvimentoValido(),
+  );
+
+  useEffect(() => {
+    const aoMudarPasse = () => setAcessoDesenvolvimento(passeDesenvolvimentoValido());
+    window.addEventListener(ACESSO_DESENVOLVIMENTO_EVENT, aoMudarPasse);
+    if (passeDesenvolvimentoValido()) {
+      consultarModo().then((modo) => {
+        if (modo?.producao) limparPasseDesenvolvimento();
+      });
+    }
+    return () => window.removeEventListener(ACESSO_DESENVOLVIMENTO_EVENT, aoMudarPasse);
+  }, []);
 
   // Memoiza repositório para evitar recriação a cada render
   const profileRepo = useMemo(() => new ProfileRepository(new SupabaseTransport()), []);
@@ -161,6 +186,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = async () => {
     localStorage.removeItem(ADMIN_CACHE_KEY);
+    // Sair também encerra o acesso direto de desenvolvimento.
+    limparPasseDesenvolvimento();
     try {
       await supabase.auth.signOut({ scope: 'local' });
     } catch {
@@ -171,7 +198,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ ...state, signUp, signIn, signOut }}>
+    <AuthContext.Provider
+      value={{
+        ...state,
+        // Com o passe de desenvolvimento, o Admin vale sem login;
+        // a API continua conferindo o passe a cada chamada.
+        isAdmin: state.isAdmin || acessoDesenvolvimento,
+        acessoDesenvolvimento,
+        signUp,
+        signIn,
+        signOut,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

@@ -1,4 +1,5 @@
 import type { IDataTransport, QueryOptions } from './IDataTransport';
+import { headersAcessoAdmin } from '@/lib/acessoDesenvolvimento';
 
 /**
  * Transporte Neon: fala com a API do Motos03 (api/core.js, local ou Worker),
@@ -9,18 +10,20 @@ import type { IDataTransport, QueryOptions } from './IDataTransport';
  *   VITE_DATA_BACKEND=neon          -> usa este transporte
  *   VITE_MOTOS_API_URL=https://...  -> endereço da API (Worker ou local)
  * O token Admin NÃO vai no front publicado: escrita pelo Admin usa o token
- * guardado só na sessão do navegador (sessionStorage 'motos-admin-token'),
- * digitado pelo Renato na tela de login quando a auth migrar.
+ * guardado só na sessão do navegador (sessionStorage 'motos-admin-token').
+ * Em desenvolvimento, o passe do botão "Acesso direto" da tela de login
+ * (sessionStorage 'motos-acesso-desenvolvimento') vai junto no header
+ * X-Acesso-Desenvolvimento e libera leitura/escrita Admin; em produção
+ * a API recusa o passe.
  */
 export class NeonTransport implements IDataTransport {
   private base = ((import.meta.env.VITE_MOTOS_API_URL as string) || 'http://localhost:3403').replace(/\/+$/, '');
 
   private async chamar(caminho: string, corpo?: Record<string, unknown>): Promise<unknown> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    try {
-      const token = sessionStorage.getItem('motos-admin-token');
-      if (token) headers['X-Admin-Token'] = token;
-    } catch { /* sessionStorage indisponível */ }
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...headersAcessoAdmin(),
+    };
     const r = await fetch(this.base + caminho, {
       method: corpo ? 'POST' : 'GET',
       headers,

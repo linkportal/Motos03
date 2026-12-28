@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AdminLayout from '@/components/feature/AdminLayout';
+import {
+  guardarPasseDesenvolvimento,
+  lerPasseDesenvolvimento,
+  limparPasseDesenvolvimento,
+} from '@/lib/acessoDesenvolvimento';
 
 /**
  * Admin — Chaves e Configurações (padrão Renato, framework-renato).
@@ -48,7 +53,8 @@ export default function AdminConfiguracoes() {
   const [producao, setProducao] = useState<boolean | null>(null);
   const [mostrarToken, setMostrarToken] = useState(false);
   const [mostrarValores, setMostrarValores] = useState<Record<string, boolean>>({});
-  const passeRef = useRef('');
+  // Mesmo passe do botão "Acesso direto" da tela de login.
+  const passeRef = useRef(lerPasseDesenvolvimento());
   const timerSucesso = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const mostrar = useCallback((texto: string, sucesso: boolean) => {
@@ -86,6 +92,11 @@ export default function AdminConfiguracoes() {
         if (modo.acessoDireto && !passeRef.current) {
           const passe = await chamar('/api/acesso-direto', {});
           passeRef.current = String(passe.acesso || '');
+          if (passeRef.current) guardarPasseDesenvolvimento(passeRef.current);
+        }
+        if (modo.producao && passeRef.current) {
+          passeRef.current = '';
+          limparPasseDesenvolvimento();
         }
       } catch { /* API antiga sem /api/modo: segue para a lista */ }
       const dados = await chamar('/api/configurar');
@@ -130,7 +141,10 @@ export default function AdminConfiguracoes() {
     try {
       const dados = await chamar('/api/modo', { producao: !producao });
       setProducao(Boolean(dados.producao));
-      if (dados.producao) passeRef.current = '';
+      if (dados.producao) {
+        passeRef.current = '';
+        limparPasseDesenvolvimento();
+      }
       mostrar(String(dados.mensagem || 'Modo alterado.'), true);
       await carregar();
     } catch (e) {

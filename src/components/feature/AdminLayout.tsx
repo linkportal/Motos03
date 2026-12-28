@@ -149,7 +149,7 @@ const navGroups: NavGroup[] = [
 ];
 
 export default function AdminLayout({ children }: AdminLayoutProps) {
-  const { user, signOut } = useAuth();
+  const { user, signOut, acessoDesenvolvimento } = useAuth();
   const { brand, config, setBrand } = useBrand();
   const location = useLocation();
   const navigate = useNavigate();
@@ -408,7 +408,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
                 <i className="ri-user-line text-primary-600 text-sm"></i>
               </span>
               <span className="hidden sm:block text-sm font-medium text-foreground-700 whitespace-nowrap">
-                {user?.email?.split('@')[0] || 'Admin'}
+                {user?.email?.split('@')[0] || (acessoDesenvolvimento ? 'Desenvolvimento' : 'Admin')}
               </span>
               <span className="w-4 h-4 flex items-center justify-center">
                 <i className={`ri-arrow-down-s-line text-foreground-400 text-xs transition-transform ${userMenuOpen ? 'rotate-180' : ''}`}></i>
@@ -420,7 +420,9 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
                 <div className="fixed inset-0 z-10" onClick={() => setUserMenuOpen(false)} />
                 <div className="absolute right-0 top-full mt-1 w-48 bg-background-50 border border-background-200/70 rounded-lg shadow-sm z-20 py-1">
                   <div className="px-3 py-2 border-b border-background-100">
-                    <p className="text-xs text-foreground-500 truncate">{user?.email}</p>
+                    <p className="text-xs text-foreground-500 truncate">
+                      {user?.email || (acessoDesenvolvimento ? 'Acesso direto (desenvolvimento)' : '')}
+                    </p>
                   </div>
                   {/* Mobile-only links */}
                   <Link

@@ -7,8 +7,15 @@ interface AdminGuardProps {
 }
 
 export default function AdminGuard({ children }: AdminGuardProps) {
-  const { user, isAdmin, loading } = useAuth();
+  const { user, isAdmin, loading, acessoDesenvolvimento } = useAuth();
   const location = useLocation();
+
+  // Desenvolvimento: o passe do botão "Acesso direto" na tela de
+  // login abre o Admin sem usuário/senha. Em produção o passe não
+  // é emitido, é revogado ao conferir o modo e a API o recusa.
+  if (acessoDesenvolvimento) {
+    return <>{children}</>;
+  }
 
   if (loading) {
     return (
