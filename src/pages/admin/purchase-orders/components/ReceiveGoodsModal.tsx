@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { usePurchasing } from '@/hooks/usePurchasing';
 import type { PurchaseOrder } from '@/hooks/usePurchaseOrders';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 interface ProductOption {
   id: number;
@@ -27,7 +27,7 @@ export default function ReceiveGoodsModal({ order, onClose, onDone }: ReceiveGoo
     let cancelled = false;
     (async () => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await apiNeon
           .from('product_items')
           .select('id, name, stock')
           .eq('status', 'active')

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 
 export type ChannelType = 'sales' | 'purchase';
@@ -57,7 +57,7 @@ export interface CodeVersion {
 }
 
 async function invoke(action: string, payload: Record<string, unknown> = {}): Promise<FnResponse> {
-  const { data, error } = await supabase.functions.invoke('sales-channels', {
+  const { data, error } = await apiNeon.functions.invoke('sales-channels', {
     body: { action, ...payload },
   });
   if (error) {

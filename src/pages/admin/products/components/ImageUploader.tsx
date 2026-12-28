@@ -1,5 +1,6 @@
 import { useRef, useState, useCallback, type ChangeEvent, type DragEvent } from 'react';
-import supabase from '@/lib/supabase';
+import { API_BASE_MOTOS, headersAcessoAdmin } from '@/lib/acessoDesenvolvimento';
+import { headersSessaoUsuario } from '@/lib/sessaoUsuario';
 
 interface ImageUploaderProps {
   value: string[];
@@ -90,30 +91,38 @@ export default function ImageUploader({ value, onChange, productName }: ImageUpl
     }
   };
 
+  // Upload para a API Neon (POST /api/midia): o arquivo fica no banco
+  // motos e a URL pública /api/midia/:id vai na mídia do produto.
+  // Antes era o Storage do Supabase.
   const uploadOne = async (item: PendingItem): Promise<string> => {
     const ext = (item.file.name.split('.').pop() || 'jpg').toLowerCase();
     const safeBase = sanitizeName((productName || 'produto').replace(/\s+/g, '-'));
     const fileName = `${safeBase}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    const folder = productName ? `products/${sanitizeName(productName)}` : 'products/temp';
-    const path = `${folder}/${fileName}`;
-
-    const { data, error: uploadErr } = await supabase.storage
-      .from('public')
-      .upload(path, item.file, { contentType: item.file.type, upsert: false });
-
-    if (uploadErr || !data) {
-      throw new Error(uploadErr?.message || 'Falha no upload');
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const resultado = String(reader.result || '');
+        resolve(resultado.includes(',') ? resultado.split(',')[1] : resultado);
+      };
+      reader.onerror = () => reject(new Error('Não consegui ler o arquivo.'));
+      reader.readAsDataURL(item.file);
+    });
+    const sessao = await headersSessaoUsuario();
+    const res = await fetch(API_BASE_MOTOS + '/api/midia', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...headersAcessoAdmin(),
+        ...sessao,
+      },
+      body: JSON.stringify({ nome: fileName, tipo: item.file.type, base64 }),
+    });
+    const dados = await res.json().catch(() => null) as
+      { ok?: boolean; url?: string; erro?: string; error?: string } | null;
+    if (!res.ok || !dados?.url) {
+      throw new Error(dados?.erro || dados?.error || `Falha no upload (HTTP ${res.status})`);
     }
-
-    // Gera URL de acesso válida (por ser Readdy Backend, usamos URL assinada)
-    const { data: signed } = await supabase.storage
-      .from('public')
-      .createSignedUrl(data.path, 31536000);
-
-    if (!signed?.signedUrl) {
-      throw new Error('Não foi possível gerar a URL da imagem');
-    }
-    return signed.signedUrl;
+    return dados.url;
   };
 
   const handleUploadAll = async () => {

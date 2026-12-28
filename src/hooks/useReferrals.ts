@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 
 export type ReferralStatus = 'pending' | 'converted' | 'rewarded';
@@ -76,8 +76,8 @@ export function useReferrals() {
     setError(null);
     try {
       const [refsRes, settingsRes] = await Promise.all([
-        supabase.from('referrals').select('*').order('id', { ascending: false }),
-        supabase.from('settings').select('key,value').in('key', REFERRAL_SETTINGS_KEYS),
+        apiNeon.from('referrals').select('*').order('id', { ascending: false }),
+        apiNeon.from('settings').select('key,value').in('key', REFERRAL_SETTINGS_KEYS),
       ]);
       if (refsRes.error) throw refsRes.error;
       if (settingsRes.error) throw settingsRes.error;
@@ -102,7 +102,7 @@ export function useReferrals() {
     setSaving(true);
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-referrals', {
+      const { data, error: fnErr } = await apiNeon.functions.invoke('admin-referrals', {
         body: { action: 'saveSettings', ...updates },
       });
       if (fnErr) throw fnErr;
@@ -120,7 +120,7 @@ export function useReferrals() {
   const saveReferral = async (referral: Partial<Referral>): Promise<void> => {
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-referrals', {
+      const { data, error: fnErr } = await apiNeon.functions.invoke('admin-referrals', {
         body: { action: 'save', ...referral },
       });
       if (fnErr) throw fnErr;
@@ -134,7 +134,7 @@ export function useReferrals() {
   const setStatus = async (id: number, status: ReferralStatus): Promise<void> => {
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-referrals', {
+      const { data, error: fnErr } = await apiNeon.functions.invoke('admin-referrals', {
         body: { action: 'setStatus', id, status },
       });
       if (fnErr) throw fnErr;
@@ -148,7 +148,7 @@ export function useReferrals() {
   const deleteReferral = async (id: number): Promise<void> => {
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-referrals', {
+      const { data, error: fnErr } = await apiNeon.functions.invoke('admin-referrals', {
         body: { action: 'delete', id },
       });
       if (fnErr) throw fnErr;

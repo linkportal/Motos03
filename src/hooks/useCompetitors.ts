@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 export interface Competitor {
   id: number;
@@ -84,10 +84,10 @@ export function useCompetitors() {
     setError(null);
     try {
       const [compRes, linkRes, histRes, prodRes] = await Promise.all([
-        supabase.from('competitors').select('*').eq('store_code', brand).order('name'),
-        supabase.from('competitor_products').select('*').eq('store_code', brand).order('product_name'),
-        supabase.from('competitor_price_history').select('*').eq('store_code', brand).order('recorded_at', { ascending: true }),
-        supabase.from('product_items').select('id, name, price, status').eq('store_code', brand).order('name'),
+        apiNeon.from('competitors').select('*').eq('store_code', brand).order('name'),
+        apiNeon.from('competitor_products').select('*').eq('store_code', brand).order('product_name'),
+        apiNeon.from('competitor_price_history').select('*').eq('store_code', brand).order('recorded_at', { ascending: true }),
+        apiNeon.from('product_items').select('id, name, price, status').eq('store_code', brand).order('name'),
       ]);
       if (compRes.error) throw compRes.error;
       if (linkRes.error) throw linkRes.error;

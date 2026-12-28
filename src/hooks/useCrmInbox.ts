@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { CrmRepository } from '@/lib/db/repository/CrmRepository';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import { extractErrorMessage } from '@/lib/db/utils';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { useBrand } from '@/hooks/useBrand';
 import type { CrmContact, CrmInteraction, CrmTask, CrmDeal } from '@/types/crm';
 
@@ -38,7 +38,7 @@ export function useCrmInbox() {
     setError(null);
     try {
       const [inter, tasksData, dealsData, contactsData] = await Promise.all([
-        supabase.from('crm_interactions').select('*').eq('store_code', brand).order('created_at', { ascending: false }),
+        apiNeon.from('crm_interactions').select('*').eq('store_code', brand).order('created_at', { ascending: false }),
         repo.getTasks(brand),
         repo.getDeals(brand),
         repo.getContacts(brand),

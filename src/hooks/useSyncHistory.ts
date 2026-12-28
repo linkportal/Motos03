@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import type { SyncHistoryRow } from '@/hooks/useChannelSync';
 
@@ -23,7 +23,7 @@ export function useSyncHistory() {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: fnError } = await supabase.functions.invoke('channel-sync', {
+      const { data, error: fnError } = await apiNeon.functions.invoke('channel-sync', {
         body: { action: 'history', limit },
       });
       if (fnError) {

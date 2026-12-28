@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 
 export interface WhatsAppEvent {
@@ -12,7 +12,7 @@ export interface WhatsAppEvent {
 type EventMap = Record<string, WhatsAppEvent>;
 
 async function call(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { data, error } = await supabase.functions.invoke('whatsapp', { body });
+  const { data, error } = await apiNeon.functions.invoke('whatsapp', { body });
   if (error) {
     const ctx = (error as { context?: { data?: unknown } }).context;
     const serverMsg =

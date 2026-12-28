@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
 
@@ -122,7 +122,7 @@ const EMPTY: AutomationState = {
 };
 
 async function invokeAutomation(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { data, error } = await supabase.functions.invoke('automation', { body });
+  const { data, error } = await apiNeon.functions.invoke('automation', { body });
   if (error) {
     const ctx = (error as { context?: { data?: unknown } }).context;
     const serverMsg =

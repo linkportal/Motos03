@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useSettings } from '@/hooks/useSettings';
 
@@ -55,7 +55,7 @@ export function useSalesSummary(goal = DEFAULT_GOAL) {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: err } = await supabase
+      const { data, error: err } = await apiNeon
         .from('order_headers')
         .select('id,status,currency,subtotal_items,shipping_total,tax_total,discount_price,payment_provider,recipient,created_at,store_code')
         .order('created_at', { ascending: false })
@@ -150,9 +150,9 @@ export function useSalesReadiness() {
     (async () => {
       try {
         const [products, categories, channels] = await Promise.all([
-          supabase.from('product_items').select('id', { count: 'exact', head: true }).eq('status', 'active'),
-          supabase.from('product_categories').select('id', { count: 'exact', head: true }),
-          supabase.from('channel_sites').select('id', { count: 'exact', head: true }).eq('channel_type', 'sales'),
+          apiNeon.from('product_items').select('id', { count: 'exact', head: true }).eq('status', 'active'),
+          apiNeon.from('product_categories').select('id', { count: 'exact', head: true }),
+          apiNeon.from('channel_sites').select('id', { count: 'exact', head: true }).eq('channel_type', 'sales'),
         ]);
         if (cancelled) return;
         setCounts({

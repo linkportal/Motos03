@@ -5,7 +5,7 @@ import SectionShell, { type SectionView } from '@/components/feature/SectionShel
 import Grid, { type GridColumn } from '@/components/feature/Grid';
 import ImportCsvModal, { type ImportSummary } from '@/components/feature/ImportCsvModal';
 import { exportCsv, getCell } from '@/utils/csv';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import {
   CONTACT_TYPE_LABELS,
   CONTACT_TYPE_ICONS,
@@ -72,7 +72,7 @@ export default function AdminCrm() {
 
   const fetchOrders = useCallback(async () => {
     try {
-      const { data, error: err } = await supabase
+      const { data, error: err } = await apiNeon
         .from('order_headers')
         .select('id, status, currency, subtotal_items, shipping_total, tax_total, discount_price, recipient, created_at')
         .order('created_at', { ascending: false });
@@ -543,7 +543,7 @@ export default function AdminCrm() {
           contact={waContact}
           onClose={() => setWaContact(null)}
           onLogInteraction={async (type, content) => {
-            await supabase.from('crm_interactions').insert({ contact_id: waContact.id, type, content });
+            await apiNeon.from('crm_interactions').insert({ contact_id: waContact.id, type, content });
           }}
         />
       )}

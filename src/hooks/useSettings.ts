@@ -93,7 +93,7 @@ export function useSettings() {
         value,
         updated_at: new Date().toISOString(),
       }));
-      const { error: upsertError } = await (await import('@/lib/supabase')).default
+      const { error: upsertError } = await (await import('@/lib/apiNeon')).default
         .from('settings')
         .upsert(entries, { onConflict: 'key' });
       if (upsertError) throw upsertError;

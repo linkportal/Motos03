@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 
 export interface SalesChannel {
@@ -24,7 +24,7 @@ async function invoke(
   action: 'list' | 'save' | 'clear_key' | 'test',
   payload: Record<string, unknown> = {}
 ): Promise<ChannelResponse> {
-  const { data, error } = await supabase.functions.invoke('sales-channels', {
+  const { data, error } = await apiNeon.functions.invoke('sales-channels', {
     body: { action, ...payload },
   });
   if (error) {
@@ -102,7 +102,7 @@ export function useSalesChannels() {
     // O Wix é validado pela função sales-channels; os demais canais usam a
     // função channel-sync, que fala de verdade com Nuvemshop, Shopee e Mercado Livre.
     if (key !== 'wix') {
-      const { data, error } = await supabase.functions.invoke('channel-sync', {
+      const { data, error } = await apiNeon.functions.invoke('channel-sync', {
         body: { action: 'test', channel_key: key },
       });
       if (error) return { ok: false, error: error.message };

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { exportCsv } from '@/utils/csv';
 import {
   formatCellValue,
@@ -58,7 +58,7 @@ export default function DataGrid({ table, label, onTotalChange }: Props) {
 
   const request = useCallback(
     (orderColumn: string | null) =>
-      supabase.functions.invoke('admin-read', {
+      apiNeon.functions.invoke('admin-read', {
         body: { action: 'listAll', table, orderColumn, orderAscending: false, maxRows: MAX_ROWS },
       }),
     [table]
@@ -170,7 +170,7 @@ export default function DataGrid({ table, label, onTotalChange }: Props) {
   const saveCell = useCallback(
     async (rowId: unknown, column: string, value: string): Promise<boolean> => {
       try {
-        const res = await supabase.functions.invoke('admin-read', {
+        const res = await apiNeon.functions.invoke('admin-read', {
           body: { action: 'updateCell', table, column, id: rowId, value },
         });
         if (res.error) throw new Error(res.error.message || 'Falha ao salvar');

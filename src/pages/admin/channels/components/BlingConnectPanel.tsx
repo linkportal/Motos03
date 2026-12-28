@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 /**
  * AUTORIZAÇÃO DO BLING — fica dentro do cadastro do canal.
@@ -46,7 +46,7 @@ export default function BlingConnectPanel({ channelId, ready }: BlingConnectPane
   const [notice, setNotice] = useState<string | null>(null);
 
   const call = useCallback(async (body: Record<string, unknown>): Promise<StatusResponse> => {
-    const { data, error: fnError } = await supabase.functions.invoke('bling-oauth', { body });
+    const { data, error: fnError } = await apiNeon.functions.invoke('bling-oauth', { body });
     if (fnError) {
       let message = fnError.message;
       try {

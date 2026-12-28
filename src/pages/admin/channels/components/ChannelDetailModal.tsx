@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import type { ChannelSite } from '@/hooks/useChannelSites';
 import { AFFECTED_TABLES, channelMeta } from '@/config/salesChannels';
 import ChannelTablePreview from '@/pages/admin/channels/components/ChannelTablePreview';
@@ -86,11 +86,11 @@ export default function ChannelDetailModal({
       // Contagem POR CANAL: cada registro carrega o `channel_id` do canal que o
       // importou, então duas lojas do mesmo tipo de conexão não se misturam mais.
       const [productsRes, categoriesRes, inboxRes, contactsRes, ordersRes] = await Promise.all([
-        supabase.from('product_channel_links').select('id', { count: 'exact', head: true }).eq('channel_id', site.id),
-        supabase.from('product_categories').select('id', { count: 'exact', head: true }).eq('channel_id', site.id),
-        supabase.from('crm_interactions').select('id', { count: 'exact', head: true }).eq('channel_id', site.id),
-        supabase.from('contacts').select('id', { count: 'exact', head: true }).eq('channel_id', site.id),
-        supabase.from('order_headers').select('id', { count: 'exact', head: true }).eq('channel_id', site.id),
+        apiNeon.from('product_channel_links').select('id', { count: 'exact', head: true }).eq('channel_id', site.id),
+        apiNeon.from('product_categories').select('id', { count: 'exact', head: true }).eq('channel_id', site.id),
+        apiNeon.from('crm_interactions').select('id', { count: 'exact', head: true }).eq('channel_id', site.id),
+        apiNeon.from('contacts').select('id', { count: 'exact', head: true }).eq('channel_id', site.id),
+        apiNeon.from('order_headers').select('id', { count: 'exact', head: true }).eq('channel_id', site.id),
       ]);
       setCounts({
         products: productsRes.count ?? 0,

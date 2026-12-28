@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { purchaseBadge } from '@/config/purchaseColors';
 import {
@@ -59,7 +59,7 @@ export function usePurchaseKinds() {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: err } = await supabase
+      const { data, error: err } = await apiNeon
         .from('settings')
         .select('value')
         .eq('key', SETTINGS_KEY)
@@ -79,7 +79,7 @@ export function usePurchaseKinds() {
   }, [fetchKinds]);
 
   const persist = useCallback(async (next: PurchaseKindOption[]) => {
-    const { error: err } = await supabase
+    const { error: err } = await apiNeon
       .from('settings')
       .upsert(
         { key: SETTINGS_KEY, value: JSON.stringify(next), updated_at: new Date().toISOString() },

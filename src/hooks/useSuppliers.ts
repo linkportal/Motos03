@@ -58,9 +58,9 @@ export function useSuppliers() {
     channel_key?: string;
     currency?: string;
   }) => {
-    const sup = (await import('@/lib/supabase')).default;
+    const apiNeon = (await import('@/lib/apiNeon')).default;
     const { channel_key, currency, ...row } = data;
-    const { error: err, data: inserted } = await sup
+    const { error: err, data: inserted } = await apiNeon
       .from('suppliers')
       .insert({
         ...row,
@@ -110,9 +110,9 @@ export function useSuppliers() {
       currency: string;
     }>
   ) => {
-    const sup = (await import('@/lib/supabase')).default;
+    const apiNeon = (await import('@/lib/apiNeon')).default;
     const { channel_key, currency, ...row } = data;
-    const { error: err } = await sup.from('suppliers').update(row).eq('id', id);
+    const { error: err } = await apiNeon.from('suppliers').update(row).eq('id', id);
     if (err) throw err;
 
     if (channel_key !== undefined || currency !== undefined) {
@@ -127,8 +127,8 @@ export function useSuppliers() {
   }, [fetchSuppliers]);
 
   const deleteSupplier = useCallback(async (id: number) => {
-    const sup = (await import('@/lib/supabase')).default;
-    const { error: err } = await sup.from('suppliers').update({ active: false }).eq('id', id);
+    const apiNeon = (await import('@/lib/apiNeon')).default;
+    const { error: err } = await apiNeon.from('suppliers').update({ active: false }).eq('id', id);
     if (err) throw err;
     await fetchSuppliers();
   }, [fetchSuppliers]);
@@ -165,15 +165,15 @@ export function useProductSuppliers() {
     linkId: number,
     updates: { cost_price?: number; markup_percentage?: number; supplier_sku?: string; supplier_url?: string; min_order_quantity?: number; lead_time_days?: number; is_primary?: boolean; notes?: string }
   ) => {
-    const sup = (await import('@/lib/supabase')).default;
-    const { error: err } = await sup.from('product_suppliers').update(updates).eq('id', linkId);
+    const apiNeon = (await import('@/lib/apiNeon')).default;
+    const { error: err } = await apiNeon.from('product_suppliers').update(updates).eq('id', linkId);
     if (err) throw err;
     await fetchLinks();
   }, [fetchLinks]);
 
   const deleteLink = useCallback(async (linkId: number) => {
-    const sup = (await import('@/lib/supabase')).default;
-    const { error: err } = await sup.from('product_suppliers').delete().eq('id', linkId);
+    const apiNeon = (await import('@/lib/apiNeon')).default;
+    const { error: err } = await apiNeon.from('product_suppliers').delete().eq('id', linkId);
     if (err) throw err;
     await fetchLinks();
   }, [fetchLinks]);
@@ -191,8 +191,8 @@ export function useProductSuppliers() {
     is_primary?: boolean;
     notes?: string;
   }) => {
-    const sup = (await import('@/lib/supabase')).default;
-    const { error: err } = await sup.from('product_suppliers').insert({
+    const apiNeon = (await import('@/lib/apiNeon')).default;
+    const { error: err } = await apiNeon.from('product_suppliers').insert({
       ...data,
       currency: data.currency || 'BRL',
       is_primary: data.is_primary ?? false,

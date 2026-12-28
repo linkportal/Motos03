@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
 
@@ -69,7 +69,7 @@ export function useTaxProfiles() {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: err } = await supabase
+      const { data, error: err } = await apiNeon
         .from('tax_profiles')
         .select('*')
         .eq('store_code', brand)
@@ -93,7 +93,7 @@ export function useTaxProfiles() {
       try {
         // Só pode existir um padrão por loja
         if (input.is_default) {
-          await supabase
+          await apiNeon
             .from('tax_profiles')
             .update({ is_default: false })
             .eq('store_code', brand);
@@ -117,10 +117,10 @@ export function useTaxProfiles() {
           updated_at: new Date().toISOString(),
         };
         if (input.id) {
-          const { error: err } = await supabase.from('tax_profiles').update(payload).eq('id', input.id);
+          const { error: err } = await apiNeon.from('tax_profiles').update(payload).eq('id', input.id);
           if (err) throw err;
         } else {
-          const { error: err } = await supabase.from('tax_profiles').insert(payload);
+          const { error: err } = await apiNeon.from('tax_profiles').insert(payload);
           if (err) throw err;
         }
         await load();
@@ -135,7 +135,7 @@ export function useTaxProfiles() {
   const deleteProfile = useCallback(
     async (id: number): Promise<{ ok: boolean; error?: string }> => {
       try {
-        const { error: err } = await supabase.from('tax_profiles').delete().eq('id', id);
+        const { error: err } = await apiNeon.from('tax_profiles').delete().eq('id', id);
         if (err) throw err;
         await load();
         return { ok: true };

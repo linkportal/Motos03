@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { useBrand } from '@/hooks/useBrand';
 
 export interface MissingSupplierProduct {
@@ -25,13 +25,13 @@ export function useMissingSupplierProducts() {
     setError(null);
     try {
       const [prodRes, linkRes, supRes] = await Promise.all([
-        supabase
+        apiNeon
           .from('product_items')
           .select('id,name,status,operation_model,store_code')
           .eq('store_code', brand)
           .order('name'),
-        supabase.from('product_suppliers').select('product_id,supplier_id').eq('store_code', brand),
-        supabase.from('suppliers').select('id,active'),
+        apiNeon.from('product_suppliers').select('product_id,supplier_id').eq('store_code', brand),
+        apiNeon.from('suppliers').select('id,active'),
       ]);
       if (prodRes.error) throw prodRes.error;
       if (linkRes.error) throw linkRes.error;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { channelMeta } from '@/config/salesChannels';
 
@@ -43,7 +43,7 @@ export default function ChannelPushModal({
     let alive = true;
     (async () => {
       try {
-        const { data } = await supabase
+        const { data } = await apiNeon
           .from('channel_sites')
           .select('id, channel_key, name, api_key_last4, is_primary')
           .eq('channel_type', 'sales')
@@ -68,7 +68,7 @@ export default function ChannelPushModal({
     setResults((prev) => ({ ...prev, [key]: { ok: true, text: 'Enviando...' } }));
     try {
       if (key === 'wix') {
-        const { data, error } = await supabase.functions.invoke('wix-products', {
+        const { data, error } = await apiNeon.functions.invoke('wix-products', {
           body: { action: 'sync_product', product_id: productId, source: 'manual', channel_id: channel.id },
         });
         if (error) throw new Error(error.message);
@@ -78,7 +78,7 @@ export default function ChannelPushModal({
           [key]: { ok: true, text: `Enviado ao Wix${pushed > 0 ? ` (${pushed})` : '.'}` },
         }));
       } else {
-        const { data, error } = await supabase.functions.invoke('channel-sync', {
+        const { data, error } = await apiNeon.functions.invoke('channel-sync', {
           body: {
             action: 'push_product',
             channel_key: key,

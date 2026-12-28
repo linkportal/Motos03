@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import Navbar from '@/components/feature/Navbar';
 import Footer from '@/components/feature/Footer';
 import { useAuth } from '@/hooks/useAuth';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 interface OrderItem {
   id: number;
@@ -81,7 +81,7 @@ export default function OrdersPage() {
       try {
         setLoading(true);
 
-        const { data: headers, error: headersError } = await supabase
+        const { data: headers, error: headersError } = await apiNeon
           .from('order_headers')
           .select('*')
           .eq('customer_id', user.id)
@@ -92,7 +92,7 @@ export default function OrdersPage() {
         let combinedOrders: Order[] = [];
         if (headers && headers.length > 0) {
           const orderIds = headers.map((h: any) => h.id);
-          const { data: itemsData, error: itemsError } = await supabase
+          const { data: itemsData, error: itemsError } = await apiNeon
             .from('order_items')
             .select('*')
             .in('order_id', orderIds);

@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 export interface SupplierLink {
   id: number;
@@ -63,8 +63,8 @@ export function usePurchasing() {
     setLinksError(null);
     try {
       const [linksRes, supRes] = await Promise.all([
-        supabase.from('product_suppliers').select('*').eq('store_code', brand).order('product_id'),
-        supabase.from('suppliers').select('*').eq('store_code', brand).order('name'),
+        apiNeon.from('product_suppliers').select('*').eq('store_code', brand).order('product_id'),
+        apiNeon.from('suppliers').select('*').eq('store_code', brand).order('name'),
       ]);
       if (linksRes.error) throw linksRes.error;
       const supMap = new Map<number, { id: number; name: string; country: string; platform: string }>();

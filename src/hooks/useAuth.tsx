@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useEffect, useMemo, type ReactNode
 import { User, Session } from '@supabase/supabase-js';
 import supabase, { AUTH_SESSION_LOST_EVENT, clearAuthStorage } from '@/lib/supabase';
 import { ProfileRepository } from '@/lib/db/repository/ProfileRepository';
-import { SupabaseTransport } from '@/lib/db/transport/SupabaseTransport';
+import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import {
   ACESSO_DESENVOLVIMENTO_EVENT,
   consultarModo,
@@ -55,7 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Memoiza repositório para evitar recriação a cada render
-  const profileRepo = useMemo(() => new ProfileRepository(new SupabaseTransport()), []);
+  const profileRepo = useMemo(() => new ProfileRepository(new FallbackTransport()), []);
 
   const syncProfile = async (authUser: User) => {
     const userId = authUser.id;
@@ -71,7 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return edgeRole.role === 'admin';
       }
 
-      // Fallback: transporte supabase-js direto
+      // Fallback: leitura do papel pela API Neon
       const role = await profileRepo.getRole(userId);
       if (role === null) {
         await profileRepo.createProfile(userId, 'user', {

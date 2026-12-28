@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { DetailCard, DetailLabel } from '@/components/feature/DetailPanel';
 import { buildWhatsAppLink, COMPANY_NAME } from '@/utils/whatsapp';
 
@@ -80,7 +80,7 @@ export default function DropshippingCard({ orderId }: { orderId: number }) {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: err } = await supabase.functions.invoke('dropshipping-trigger', {
+      const { data, error: err } = await apiNeon.functions.invoke('dropshipping-trigger', {
         body: { action: 'status', order_id: orderId },
       });
       if (err) throw err;
@@ -106,7 +106,7 @@ export default function DropshippingCard({ orderId }: { orderId: number }) {
     setProcessing(true);
     setError(null);
     try {
-      const { data, error: err } = await supabase.functions.invoke('dropshipping-trigger', {
+      const { data, error: err } = await apiNeon.functions.invoke('dropshipping-trigger', {
         body: { action: 'processOrder', order_id: orderId },
       });
       if (err) throw err;

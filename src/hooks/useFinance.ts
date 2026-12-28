@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
 
@@ -153,7 +153,7 @@ export interface AccountBalance {
 }
 
 async function invokeFinance(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { data, error } = await supabase.functions.invoke('admin-finance', { body });
+  const { data, error } = await apiNeon.functions.invoke('admin-finance', { body });
   if (error) {
     const ctx = (error as { context?: { data?: unknown } }).context;
     const serverMsg =
@@ -192,13 +192,13 @@ export function useFinance() {
     setError(null);
     try {
       const [accRes, condRes, recRes, recInstRes, payRes, payInstRes, txRes] = await Promise.all([
-        supabase.from('finance_accounts').select('*').eq('store_code', brand).order('id'),
-        supabase.from('payment_conditions').select('*').eq('store_code', brand).order('id'),
-        supabase.from('receivables').select('*').eq('store_code', brand).order('id', { ascending: false }),
-        supabase.from('receivable_installments').select('*').eq('store_code', brand).order('installment_number'),
-        supabase.from('payables').select('*').eq('store_code', brand).order('id', { ascending: false }),
-        supabase.from('payable_installments').select('*').eq('store_code', brand).order('installment_number'),
-        supabase.from('finance_transactions').select('*').eq('store_code', brand).order('date', { ascending: false }),
+        apiNeon.from('finance_accounts').select('*').eq('store_code', brand).order('id'),
+        apiNeon.from('payment_conditions').select('*').eq('store_code', brand).order('id'),
+        apiNeon.from('receivables').select('*').eq('store_code', brand).order('id', { ascending: false }),
+        apiNeon.from('receivable_installments').select('*').eq('store_code', brand).order('installment_number'),
+        apiNeon.from('payables').select('*').eq('store_code', brand).order('id', { ascending: false }),
+        apiNeon.from('payable_installments').select('*').eq('store_code', brand).order('installment_number'),
+        apiNeon.from('finance_transactions').select('*').eq('store_code', brand).order('date', { ascending: false }),
       ]);
       const readErr = [accRes, condRes, recRes, recInstRes, payRes, payInstRes, txRes].find((r) => r.error);
       if (readErr?.error) throw new Error(String(readErr.error.message));

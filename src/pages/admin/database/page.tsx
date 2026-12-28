@@ -9,7 +9,7 @@ import {
   DB_TABLE_NAMES,
   findTable,
 } from '@/pages/admin/database/components/tableRegistry';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 const SQL_KEY = 'sql-console';
 
@@ -27,7 +27,7 @@ export default function AdminDatabase() {
   const loadCounts = useCallback(async () => {
     setCountsLoading(true);
     try {
-      const { data } = await supabase.functions.invoke('admin-read', {
+      const { data } = await apiNeon.functions.invoke('admin-read', {
         body: { action: 'counts', tables: DB_TABLE_NAMES },
       });
       const payload = data as CountsResponse | null;

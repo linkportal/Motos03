@@ -4,7 +4,7 @@ import AdminLayout from '@/components/feature/AdminLayout';
 import SectionShell, { type SectionView } from '@/components/feature/SectionShell';
 import DataTable, { type Column } from '@/components/feature/DataTable';
 import { refColumn } from '@/components/feature/RefColumn';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { useCrmTasks } from '@/hooks/useCrmPipeline';
 import { useCrmContacts } from '@/hooks/useCrm';
 import type { CrmTask } from '@/types/crm';
@@ -302,7 +302,7 @@ export default function AdminCrmTasks() {
           onClose={() => setWaTask(null)}
           onLogInteraction={async (type, content) => {
             if (!waTask.contact_id) return;
-            await supabase.from('crm_interactions').insert({ contact_id: waTask.contact_id, type, content });
+            await apiNeon.from('crm_interactions').insert({ contact_id: waTask.contact_id, type, content });
           }}
         />
       )}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import {
   PURCHASE_OPTION_KEYS,
@@ -40,7 +40,7 @@ export function usePurchaseOptions() {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: err } = await supabase
+      const { data, error: err } = await apiNeon
         .from('settings')
         .select('key,value')
         .in('key', PURCHASE_OPTION_KEYS);
@@ -65,7 +65,7 @@ export function usePurchaseOptions() {
   }, [fetchLists]);
 
   const persist = useCallback(async (key: PurchaseOptionListKey, next: PurchaseOption[]) => {
-    const { error: err } = await supabase
+    const { error: err } = await apiNeon
       .from('settings')
       .upsert({ key, value: JSON.stringify(next), updated_at: new Date().toISOString() }, { onConflict: 'key' });
     if (err) throw err;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import {
   importChannelTables,
@@ -129,7 +129,7 @@ export default function ChannelTablePreview({
       let out: PreviewRow[] = [];
 
       if (table === 'products') {
-        const { data: links, error: linkErr } = await supabase
+        const { data: links, error: linkErr } = await apiNeon
           .from('product_channel_links')
           .select('product_id')
           .eq('channel_id', channelId)
@@ -139,7 +139,7 @@ export default function ChannelTablePreview({
           .map((l) => Number((l as { product_id: number }).product_id))
           .filter((n) => Number.isFinite(n));
         if (ids.length > 0) {
-          const { data, error: prodErr } = await supabase
+          const { data, error: prodErr } = await apiNeon
             .from('product_items')
             .select('id, name, price, currency, status, stock')
             .in('id', ids)
@@ -156,7 +156,7 @@ export default function ChannelTablePreview({
       }
 
       if (table === 'categories') {
-        const { data, error: err } = await supabase
+        const { data, error: err } = await apiNeon
           .from('product_categories')
           .select('id, name, created_at')
           .eq('channel_id', channelId)
@@ -172,7 +172,7 @@ export default function ChannelTablePreview({
       }
 
       if (table === 'contacts') {
-        const { data, error: err } = await supabase
+        const { data, error: err } = await apiNeon
           .from('contacts')
           .select('id, name, contact_name, email, phone, created_at')
           .eq('channel_id', channelId)
@@ -188,7 +188,7 @@ export default function ChannelTablePreview({
       }
 
       if (table === 'orders') {
-        const { data, error: err } = await supabase
+        const { data, error: err } = await apiNeon
           .from('order_headers')
           .select('id, status, currency, created_at')
           .eq('channel_id', channelId)
@@ -204,7 +204,7 @@ export default function ChannelTablePreview({
       }
 
       if (table === 'inbox') {
-        const { data, error: err } = await supabase
+        const { data, error: err } = await apiNeon
           .from('crm_interactions')
           .select('id, type, content, created_at')
           .eq('channel_id', channelId)

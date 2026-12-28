@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
 
@@ -32,7 +32,7 @@ interface RawResponse {
 }
 
 async function call(body: Record<string, unknown>): Promise<RawResponse> {
-  const { data, error } = await supabase.functions.invoke('whatsapp', { body });
+  const { data, error } = await apiNeon.functions.invoke('whatsapp', { body });
   if (error) {
     const ctx = (error as { context?: { data?: unknown } }).context;
     const serverMsg =

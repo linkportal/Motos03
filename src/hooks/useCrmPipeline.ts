@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { CrmRepository } from '@/lib/db/repository/CrmRepository';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import { extractErrorMessage } from '@/lib/db/utils';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { useBrand } from '@/hooks/useBrand';
 import type { CrmStage, CrmDeal, CrmTask } from '@/types/crm';
 
@@ -46,13 +46,13 @@ export function useCrmPipeline() {
 
   const addStage = useCallback(async (name: string, color: string) => {
     const maxOrder = stages.reduce((m, s) => Math.max(m, s.sort_order || 0), 0);
-    const { error: err } = await supabase.from('crm_pipeline_stages').insert({ name, color, sort_order: maxOrder + 1, store_code: brand });
+    const { error: err } = await apiNeon.from('crm_pipeline_stages').insert({ name, color, sort_order: maxOrder + 1, store_code: brand });
     if (err) throw err;
     await fetchAll();
   }, [stages, fetchAll, brand]);
 
   const updateStage = useCallback(async (id: number, updates: { name?: string; color?: string }) => {
-    const { error: err } = await supabase.from('crm_pipeline_stages').update(updates).eq('id', id);
+    const { error: err } = await apiNeon.from('crm_pipeline_stages').update(updates).eq('id', id);
     if (err) throw err;
     await fetchAll();
   }, [fetchAll]);
@@ -64,19 +64,19 @@ export function useCrmPipeline() {
     const target = sorted[index + direction];
     if (!target) return;
     const a = sorted[index];
-    await supabase.from('crm_pipeline_stages').update({ sort_order: target.sort_order }).eq('id', a.id);
-    await supabase.from('crm_pipeline_stages').update({ sort_order: a.sort_order }).eq('id', target.id);
+    await apiNeon.from('crm_pipeline_stages').update({ sort_order: target.sort_order }).eq('id', a.id);
+    await apiNeon.from('crm_pipeline_stages').update({ sort_order: a.sort_order }).eq('id', target.id);
     await fetchAll();
   }, [stages, fetchAll]);
 
   const deleteStage = useCallback(async (id: number) => {
-    const { error: err } = await supabase.from('crm_pipeline_stages').delete().eq('id', id);
+    const { error: err } = await apiNeon.from('crm_pipeline_stages').delete().eq('id', id);
     if (err) throw err;
     await fetchAll();
   }, [fetchAll]);
 
   const addDeal = useCallback(async (input: DealInput) => {
-    const { error: err } = await supabase.from('crm_deals').insert({
+    const { error: err } = await apiNeon.from('crm_deals').insert({
       contact_id: input.contact_id,
       title: input.title,
       stage_id: input.stage_id,
@@ -90,7 +90,7 @@ export function useCrmPipeline() {
   }, [fetchAll, brand]);
 
   const updateDeal = useCallback(async (id: number, updates: Partial<DealInput>) => {
-    const { error: err } = await supabase
+    const { error: err } = await apiNeon
       .from('crm_deals')
       .update({ ...updates, updated_at: new Date().toISOString() })
       .eq('id', id);
@@ -99,7 +99,7 @@ export function useCrmPipeline() {
   }, [fetchAll]);
 
   const moveDeal = useCallback(async (id: number, stageId: number) => {
-    const { error: err } = await supabase
+    const { error: err } = await apiNeon
       .from('crm_deals')
       .update({ stage_id: stageId, updated_at: new Date().toISOString() })
       .eq('id', id);
@@ -108,7 +108,7 @@ export function useCrmPipeline() {
   }, [fetchAll]);
 
   const deleteDeal = useCallback(async (id: number) => {
-    const { error: err } = await supabase.from('crm_deals').delete().eq('id', id);
+    const { error: err } = await apiNeon.from('crm_deals').delete().eq('id', id);
     if (err) throw err;
     await fetchAll();
   }, [fetchAll]);
@@ -157,7 +157,7 @@ export function useCrmTasks() {
   }, [fetchTasks]);
 
   const addTask = useCallback(async (input: { contact_id: number | null; title: string; due_date?: string | null; notes?: string | null }) => {
-    const { error: err } = await supabase.from('crm_tasks').insert({
+    const { error: err } = await apiNeon.from('crm_tasks').insert({
       contact_id: input.contact_id || null,
       title: input.title,
       due_date: input.due_date || null,
@@ -170,7 +170,7 @@ export function useCrmTasks() {
   }, [fetchTasks, brand]);
 
   const updateTask = useCallback(async (id: number, updates: Record<string, unknown>) => {
-    const { error: err } = await supabase
+    const { error: err } = await apiNeon
       .from('crm_tasks')
       .update({ ...updates, updated_at: new Date().toISOString() })
       .eq('id', id);
@@ -179,7 +179,7 @@ export function useCrmTasks() {
   }, [fetchTasks]);
 
   const toggleTask = useCallback(async (id: number, status: string) => {
-    const { error: err } = await supabase
+    const { error: err } = await apiNeon
       .from('crm_tasks')
       .update({ status, updated_at: new Date().toISOString() })
       .eq('id', id);
@@ -188,7 +188,7 @@ export function useCrmTasks() {
   }, [fetchTasks]);
 
   const deleteTask = useCallback(async (id: number) => {
-    const { error: err } = await supabase.from('crm_tasks').delete().eq('id', id);
+    const { error: err } = await apiNeon.from('crm_tasks').delete().eq('id', id);
     if (err) throw err;
     await fetchTasks();
   }, [fetchTasks]);

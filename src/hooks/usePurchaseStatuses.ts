@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import {
   PURCHASE_BADGE_CLASSES,
@@ -95,7 +95,7 @@ export function usePurchaseStatuses() {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: err } = await supabase
+      const { data, error: err } = await apiNeon
         .from('settings')
         .select('value')
         .eq('key', SETTINGS_KEY)
@@ -116,7 +116,7 @@ export function usePurchaseStatuses() {
 
   const persist = useCallback(async (next: PurchaseStatus[]) => {
     const normalized = next.map((s, index) => ({ ...s, sort_order: index + 1 }));
-    const { error: err } = await supabase
+    const { error: err } = await apiNeon
       .from('settings')
       .upsert({ key: SETTINGS_KEY, value: JSON.stringify(normalized), updated_at: new Date().toISOString() }, { onConflict: 'key' });
     if (err) throw err;

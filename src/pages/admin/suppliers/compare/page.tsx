@@ -5,7 +5,7 @@ import ConfirmDialog from '@/components/base/ConfirmDialog';
 import { usePurchasing, type SupplierLink } from '@/hooks/usePurchasing';
 import { useSuppliers, type Supplier } from '@/hooks/useSuppliers';
 import { useBrand } from '@/hooks/useBrand';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { useMissingSupplierProducts } from '@/hooks/useMissingSupplierProducts';
 import { useProductSiteSync } from '@/hooks/useProductSiteSync';
 import MissingSupplierPanel from './components/MissingSupplierPanel';
@@ -84,7 +84,7 @@ export default function SupplierComparator() {
     let cancelled = false;
     (async () => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await apiNeon
           .from('product_items')
           .select('id, name, price, stock, cost_price')
           .eq('status', 'active')

@@ -1,4 +1,4 @@
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 
 /**
@@ -44,7 +44,7 @@ const WIX_ACTION: Partial<Record<ChannelTableKey, string>> = {
 };
 
 async function invoke(fn: string, body: Record<string, unknown>): Promise<InvokeResult> {
-  const { data, error } = await supabase.functions.invoke(fn, { body });
+  const { data, error } = await apiNeon.functions.invoke(fn, { body });
   if (error) {
     let message = error.message;
     try {

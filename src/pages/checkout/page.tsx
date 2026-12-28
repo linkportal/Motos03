@@ -10,7 +10,7 @@ import { useSettings } from '@/hooks/useSettings';
 import { useBrand } from '@/hooks/useBrand';
 import { trackInitiateCheckout } from '@/lib/tracking';
 import ShippingOptions from './components/ShippingOptions';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { ProfileRepository, type ProfileContact } from '@/lib/db/repository/ProfileRepository';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 
@@ -71,7 +71,7 @@ export default function Checkout() {
     if (crediarioConditions.length > 0) return;
     setCrediarioLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke('order-finance', {
+      const { data, error } = await apiNeon.functions.invoke('order-finance', {
         body: { action: 'listConditions' },
       });
       if (error) throw error;
@@ -384,7 +384,7 @@ export default function Checkout() {
 
       // 1) SEMPRE salva o pedido primeiro (como Pagamento Pendente), em qualquer forma de pagamento.
       // Assim, mesmo que o pagamento falhe, o pedido fica registrado no painel.
-      const { data: orderData, error: orderErr } = await supabase
+      const { data: orderData, error: orderErr } = await apiNeon
         .from('order_headers')
         .insert({
           customer_id: user.id,
@@ -418,7 +418,7 @@ export default function Checkout() {
         };
       });
 
-      const { error: itemsErr } = await supabase.from('order_items').insert(orderItemsRows);
+      const { error: itemsErr } = await apiNeon.from('order_items').insert(orderItemsRows);
       if (itemsErr) throw itemsErr;
 
       // Venda parcelada (crediário): gera a conta a receber com as parcelas automaticamente
@@ -428,7 +428,7 @@ export default function Checkout() {
           setSubmitting(false);
           return;
         }
-        const { error: recErr } = await supabase.functions.invoke('order-finance', {
+        const { error: recErr } = await apiNeon.functions.invoke('order-finance', {
           body: { action: 'createReceivable', order_id: orderData.id, payment_condition_id: crediarioCondition },
         });
         if (recErr) {
@@ -472,7 +472,7 @@ export default function Checkout() {
         });
       }
 
-      const { data: stripeData, error: stripeErr } = await supabase.functions.invoke(
+      const { data: stripeData, error: stripeErr } = await apiNeon.functions.invoke(
         'create-stripe-checkout',
         {
           body: {
@@ -500,7 +500,7 @@ export default function Checkout() {
       const { url: stripeUrl, sessionId } = stripeData;
 
       // Vincula a sessão do Stripe ao pedido já criado
-      const { error: updateErr } = await supabase
+      const { error: updateErr } = await apiNeon
         .from('order_headers')
         .update({ checkout_session_id: sessionId })
         .eq('id', orderData.id);

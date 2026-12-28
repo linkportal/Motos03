@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 
 export type PostStatus = 'draft' | 'scheduled' | 'published' | 'failed';
@@ -101,8 +101,8 @@ export function useMarketingPosts() {
     setError(null);
     try {
       const [postsRes, settingsRes] = await Promise.all([
-        supabase.from('marketing_posts').select('*').order('id', { ascending: false }),
-        supabase.from('settings').select('key,value').in('key', POST_SETTINGS_KEYS),
+        apiNeon.from('marketing_posts').select('*').order('id', { ascending: false }),
+        apiNeon.from('settings').select('key,value').in('key', POST_SETTINGS_KEYS),
       ]);
       if (postsRes.error) throw postsRes.error;
       if (settingsRes.error) throw settingsRes.error;
@@ -127,7 +127,7 @@ export function useMarketingPosts() {
     setSaving(true);
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-posts', {
+      const { data, error: fnErr } = await apiNeon.functions.invoke('admin-posts', {
         body: { action: 'saveSettings', ...updates },
       });
       if (fnErr) throw fnErr;
@@ -145,7 +145,7 @@ export function useMarketingPosts() {
   const savePost = async (post: Partial<MarketingPost>): Promise<void> => {
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-posts', {
+      const { data, error: fnErr } = await apiNeon.functions.invoke('admin-posts', {
         body: { action: 'save', ...post },
       });
       if (fnErr) throw fnErr;
@@ -159,7 +159,7 @@ export function useMarketingPosts() {
   const setStatus = async (id: number, status: PostStatus): Promise<void> => {
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-posts', {
+      const { data, error: fnErr } = await apiNeon.functions.invoke('admin-posts', {
         body: { action: 'setStatus', id, status },
       });
       if (fnErr) throw fnErr;
@@ -173,7 +173,7 @@ export function useMarketingPosts() {
   const deletePost = async (id: number): Promise<void> => {
     setError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-posts', {
+      const { data, error: fnErr } = await apiNeon.functions.invoke('admin-posts', {
         body: { action: 'delete', id },
       });
       if (fnErr) throw fnErr;

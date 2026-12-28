@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 /**
  * SINCRONIZAÇÃO POR TABELA — um cartão por assunto.
@@ -133,7 +133,7 @@ export default function ChannelTableSyncPanel({
   const loadCounts = useCallback(async () => {
     if (!channelId) return;
     try {
-      const { data } = await supabase.functions.invoke('wix-sync-table', {
+      const { data } = await apiNeon.functions.invoke('wix-sync-table', {
         body: { action: 'counts', channel_id: channelId },
       });
       const res = (data || {}) as Counts;
@@ -212,7 +212,7 @@ export default function ChannelTableSyncPanel({
     setErrors((prev) => ({ ...prev, [row.key]: '' }));
     setFailures((prev) => ({ ...prev, [row.key]: [] }));
     try {
-      const { data, error: fnError } = await supabase.functions.invoke(call.fn, {
+      const { data, error: fnError } = await apiNeon.functions.invoke(call.fn, {
         body: {
           action: call.action,
           channel_id: channelId,
@@ -262,7 +262,7 @@ export default function ChannelTableSyncPanel({
     setFixing(productId);
     setErrors((prev) => ({ ...prev, products: '' }));
     try {
-      const { data, error: fnError } = await supabase.functions.invoke('wix-products', {
+      const { data, error: fnError } = await apiNeon.functions.invoke('wix-products', {
         body: { action: 'set_price_and_push', channel_id: channelId, product_id: productId, price },
       });
       if (fnError) {

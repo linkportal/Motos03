@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { CrmRepository } from '@/lib/db/repository/CrmRepository';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import { extractErrorMessage } from '@/lib/db/utils';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { useBrand } from '@/hooks/useBrand';
 
 import type { CrmContact, CrmDeal, CrmTask, CrmInteraction } from '@/types/crm';
@@ -62,7 +62,7 @@ export function useCrmContacts() {
   }, [repo, fetchContacts]);
 
   const toggleContactStatus = useCallback(async (id: number, status: string) => {
-    const { error: err } = await supabase
+    const { error: err } = await apiNeon
       .from('contacts')
       .update({ status, updated_at: new Date().toISOString() })
       .eq('id', id);
@@ -134,20 +134,20 @@ export function useContactRelations(contactId: number | null) {
 
   const addInteraction = useCallback(async (type: string, content: string) => {
     if (!contactId) return;
-    const { error } = await supabase.from('crm_interactions').insert({ contact_id: contactId, type, content, store_code: brand });
+    const { error } = await apiNeon.from('crm_interactions').insert({ contact_id: contactId, type, content, store_code: brand });
     if (error) throw error;
     await fetchAll();
   }, [contactId, fetchAll, brand]);
 
   const deleteInteraction = useCallback(async (id: number) => {
-    const { error } = await supabase.from('crm_interactions').delete().eq('id', id);
+    const { error } = await apiNeon.from('crm_interactions').delete().eq('id', id);
     if (error) throw error;
     await fetchAll();
   }, [fetchAll]);
 
   const addTask = useCallback(async (input: { title: string; due_date?: string | null; notes?: string | null }) => {
     if (!contactId) return;
-    const { error } = await supabase.from('crm_tasks').insert({
+    const { error } = await apiNeon.from('crm_tasks').insert({
       contact_id: contactId,
       title: input.title,
       due_date: input.due_date || null,
@@ -160,13 +160,13 @@ export function useContactRelations(contactId: number | null) {
   }, [contactId, fetchAll, brand]);
 
   const toggleTask = useCallback(async (id: number, status: string) => {
-    const { error } = await supabase.from('crm_tasks').update({ status }).eq('id', id);
+    const { error } = await apiNeon.from('crm_tasks').update({ status }).eq('id', id);
     if (error) throw error;
     await fetchAll();
   }, [fetchAll]);
 
   const deleteTask = useCallback(async (id: number) => {
-    const { error } = await supabase.from('crm_tasks').delete().eq('id', id);
+    const { error } = await apiNeon.from('crm_tasks').delete().eq('id', id);
     if (error) throw error;
     await fetchAll();
   }, [fetchAll]);

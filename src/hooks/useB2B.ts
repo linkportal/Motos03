@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 export interface B2BCustomer {
   id: number;
@@ -85,9 +85,9 @@ export function useB2B() {
     setError(null);
     try {
       const [custRes, priceRes, prodRes] = await Promise.all([
-        supabase.from('contacts').select('*').eq('store_code', brand).ilike('plataforma', '%B2B%').order('name'),
-        supabase.from('b2b_price_items').select('*').eq('store_code', brand).order('product_name'),
-        supabase.from('product_items').select('id, name, price, status').eq('store_code', brand).order('name'),
+        apiNeon.from('contacts').select('*').eq('store_code', brand).ilike('plataforma', '%B2B%').order('name'),
+        apiNeon.from('b2b_price_items').select('*').eq('store_code', brand).order('product_name'),
+        apiNeon.from('product_items').select('id, name, price, status').eq('store_code', brand).order('name'),
       ]);
       if (custRes.error) throw custRes.error;
       if (priceRes.error) throw priceRes.error;
@@ -154,7 +154,7 @@ export function useB2B() {
     if (res.ok) {
       const id = Number(data.id || res.id || 0);
       if (id) {
-        await supabase.from('contacts').update({ canal: String(data.channel_key || '') }).eq('id', id);
+        await apiNeon.from('contacts').update({ canal: String(data.channel_key || '') }).eq('id', id);
       }
     }
     return res;

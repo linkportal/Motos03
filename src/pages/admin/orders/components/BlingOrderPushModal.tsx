@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { channelMeta } from '@/config/salesChannels';
 
@@ -45,7 +45,7 @@ export default function BlingOrderPushModal({ orderIds, onClose, onSent }: Bling
     let alive = true;
     (async () => {
       try {
-        const { data } = await supabase
+        const { data } = await apiNeon
           .from('channel_sites')
           .select('id, channel_key, name, api_key_last4, is_primary')
           .eq('channel_type', 'sales')
@@ -69,7 +69,7 @@ export default function BlingOrderPushModal({ orderIds, onClose, onSent }: Bling
     setBusy(channel.id);
     setResults((prev) => ({ ...prev, [channel.id]: { ok: true, text: 'Enviando...', details: [] } }));
     try {
-      const { data, error } = await supabase.functions.invoke('channel-sync', {
+      const { data, error } = await apiNeon.functions.invoke('channel-sync', {
         body: {
           action: 'push_orders',
           channel_key: 'bling',

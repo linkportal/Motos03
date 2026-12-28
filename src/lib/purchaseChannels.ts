@@ -1,4 +1,4 @@
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import {
   connectionGuide,
   hasRealIntegration,
@@ -392,7 +392,7 @@ function defaultCatalog(): ChannelCatalog {
  * As que o usuário excluiu ficam em `hidden_defaults` e não voltam.
  */
 export async function loadChannelCatalog(): Promise<ChannelCatalog> {
-  const { data, error } = await supabase
+  const { data, error } = await apiNeon
     .from('settings')
     .select('value')
     .eq('key', SETTINGS_KEY)

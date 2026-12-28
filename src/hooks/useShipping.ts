@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 export interface ShippingOption {
   id: number;
@@ -37,7 +37,7 @@ export function useShipping() {
       setSelected(null);
 
       try {
-        const { data, error: invokeError } = await supabase.functions.invoke('calculate-shipping', {
+        const { data, error: invokeError } = await apiNeon.functions.invoke('calculate-shipping', {
           body: {
             from: originCep || '',
             to: cep,

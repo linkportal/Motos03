@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { OrderRepository } from '@/lib/db/repository/OrderRepository';
 import { SupplierRepository } from '@/lib/db/repository/SupplierRepository';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
-import { SupabaseTransport } from '@/lib/db/transport/SupabaseTransport';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
 import type { PurchaseOrder, PurchaseOrderItem, ImportTracking } from '@/lib/db/repository/OrderRepository';
@@ -60,8 +59,8 @@ export function usePurchaseOrders() {
     setError(null);
     try {
       const data = await repo.getAllWithDetails(brand);
-      const supabase = (await import('@/lib/supabase')).default;
-      const { data: supplierRows } = await supabase
+      const apiNeon = (await import('@/lib/apiNeon')).default;
+      const { data: supplierRows } = await apiNeon
         .from('suppliers')
         .select('id, name, country, platform, contact_email')
         .eq('store_code', brand);
@@ -105,7 +104,7 @@ export function usePurchaseOrders() {
     const other_costs = order.other_costs || 0;
     const total_amount = subtotal + shipping_cost + insurance_cost + customs_cost + other_costs;
     const finalSupplierId = order.supplier_id ? Number(order.supplier_id) : null;
-    const { data, error: err } = await (await import('@/lib/supabase')).default
+    const { data, error: err } = await (await import('@/lib/apiNeon')).default
       .from('purchase_orders')
       .insert({
         supplier_id: finalSupplierId,
@@ -144,7 +143,7 @@ export function usePurchaseOrders() {
         notes: item.notes || null,
         store_code: brand,
       }));
-      const { error: itemsErr } = await (await import('@/lib/supabase')).default
+      const { error: itemsErr } = await (await import('@/lib/apiNeon')).default
         .from('purchase_order_items')
         .insert(items);
       if (itemsErr) throw itemsErr;
@@ -155,8 +154,8 @@ export function usePurchaseOrders() {
   }, [fetchOrders, brand]);
 
   const updateOrderStatus = useCallback(async (orderId: number, status: string) => {
-    const sup = (await import('@/lib/supabase')).default;
-    const { error: err } = await sup
+    const apiNeon = (await import('@/lib/apiNeon')).default;
+    const { error: err } = await apiNeon
       .from('purchase_orders')
       .update({ status, updated_at: new Date().toISOString() })
       .eq('id', orderId);
@@ -165,8 +164,8 @@ export function usePurchaseOrders() {
   }, [fetchOrders]);
 
   const updateOrder = useCallback(async (orderId: number, updates: Record<string, unknown>) => {
-    const sup = (await import('@/lib/supabase')).default;
-    const { error: err } = await sup
+    const apiNeon = (await import('@/lib/apiNeon')).default;
+    const { error: err } = await apiNeon
       .from('purchase_orders')
       .update({ ...updates, updated_at: new Date().toISOString() })
       .eq('id', orderId);
@@ -175,14 +174,14 @@ export function usePurchaseOrders() {
   }, [fetchOrders]);
 
   const updateOrderFull = useCallback(async (orderId: number, data: PurchaseOrderFullUpdate) => {
-    const sup = (await import('@/lib/supabase')).default;
+    const apiNeon = (await import('@/lib/apiNeon')).default;
     const subtotal = data.items.reduce((s, i) => s + i.quantity * i.unit_price, 0);
     const taxes_total = data.taxes_total
       ?? ((data.ii_amount || 0) + (data.ipi_amount || 0) + (data.icms_amount || 0) + (data.afrmm_amount || 0));
     const total_amount = subtotal + data.shipping_cost + data.insurance_cost + data.customs_cost + data.other_costs + taxes_total;
     const finalSupplierId = data.supplier_id ? Number(data.supplier_id) : null;
 
-    const { error: err } = await sup
+    const { error: err } = await apiNeon
       .from('purchase_orders')
       .update({
         supplier_id: finalSupplierId,
@@ -215,7 +214,7 @@ export function usePurchaseOrders() {
       .eq('store_code', brand);
     if (err) throw err;
 
-    const { error: delErr } = await sup.from('purchase_order_items').delete().eq('purchase_order_id', orderId).eq('store_code', brand);
+    const { error: delErr } = await apiNeon.from('purchase_order_items').delete().eq('purchase_order_id', orderId).eq('store_code', brand);
     if (delErr) throw delErr;
 
     if (data.items.length > 0) {
@@ -230,7 +229,7 @@ export function usePurchaseOrders() {
         notes: i.notes || null,
         store_code: brand,
       }));
-      const { error: insErr } = await sup.from('purchase_order_items').insert(rows);
+      const { error: insErr } = await apiNeon.from('purchase_order_items').insert(rows);
       if (insErr) throw insErr;
     }
 
@@ -254,26 +253,26 @@ export function usePurchaseOrders() {
   }, [repo, fetchOrders, brand]);
 
   const deleteOrder = useCallback(async (orderId: number) => {
-    const sup = (await import('@/lib/supabase')).default;
-    const { error: trErr } = await sup.from('import_trackings').delete().eq('purchase_order_id', orderId).eq('store_code', brand);
+    const apiNeon = (await import('@/lib/apiNeon')).default;
+    const { error: trErr } = await apiNeon.from('import_trackings').delete().eq('purchase_order_id', orderId).eq('store_code', brand);
     if (trErr) throw trErr;
-    const { error: itErr } = await sup.from('purchase_order_items').delete().eq('purchase_order_id', orderId).eq('store_code', brand);
+    const { error: itErr } = await apiNeon.from('purchase_order_items').delete().eq('purchase_order_id', orderId).eq('store_code', brand);
     if (itErr) throw itErr;
-    const { error: err } = await sup.from('purchase_orders').delete().eq('id', orderId).eq('store_code', brand);
+    const { error: err } = await apiNeon.from('purchase_orders').delete().eq('id', orderId).eq('store_code', brand);
     if (err) throw err;
     await fetchOrders();
   }, [fetchOrders, brand]);
 
   const updateTracking = useCallback(async (trackingId: number, updates: Record<string, unknown>) => {
-    const sup = (await import('@/lib/supabase')).default;
-    const { error: err } = await sup.from('import_trackings').update(updates).eq('id', trackingId);
+    const apiNeon = (await import('@/lib/apiNeon')).default;
+    const { error: err } = await apiNeon.from('import_trackings').update(updates).eq('id', trackingId);
     if (err) throw err;
     await fetchOrders();
   }, [fetchOrders]);
 
   const deleteTracking = useCallback(async (trackingId: number) => {
-    const sup = (await import('@/lib/supabase')).default;
-    const { error: err } = await sup.from('import_trackings').delete().eq('id', trackingId);
+    const apiNeon = (await import('@/lib/apiNeon')).default;
+    const { error: err } = await apiNeon.from('import_trackings').delete().eq('id', trackingId);
     if (err) throw err;
     await fetchOrders();
   }, [fetchOrders]);

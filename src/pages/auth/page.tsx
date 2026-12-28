@@ -6,8 +6,9 @@ import { useAuth } from '@/hooks/useAuth';
 import { consultarModo, obterPasseDesenvolvimento } from '@/lib/acessoDesenvolvimento';
 import { trackCompleteRegistration } from '@/lib/tracking';
 import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { ProfileRepository } from '@/lib/db/repository/ProfileRepository';
-import { SupabaseTransport } from '@/lib/db/transport/SupabaseTransport';
+import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 
 export default function AuthPage() {
   const [tab, setTab] = useState<'login' | 'register'>('login');
@@ -78,7 +79,7 @@ export default function AuthPage() {
         if (loggedUser) {
           let isAdmin = false;
           try {
-            const profileRepo = new ProfileRepository(new SupabaseTransport());
+            const profileRepo = new ProfileRepository(new FallbackTransport());
             const roleData = await profileRepo.getMyRoleViaEdgeFunction();
             if (roleData) {
               isAdmin = roleData.role === 'admin';
@@ -87,7 +88,7 @@ export default function AuthPage() {
               isAdmin = role === 'admin';
             }
           } catch {
-            const { data: profile } = await supabase
+            const { data: profile } = await apiNeon
               .from('contacts')
               .select('role')
               .eq('user_id', loggedUser.id)

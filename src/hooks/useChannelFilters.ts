@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 
 /**
@@ -18,7 +18,7 @@ interface FiltersResponse {
 }
 
 async function invoke(body: Record<string, unknown>): Promise<FiltersResponse> {
-  const { data, error } = await supabase.functions.invoke('channel-sync', { body });
+  const { data, error } = await apiNeon.functions.invoke('channel-sync', { body });
   if (error) return { ok: false, error: error.message };
   return (data || {}) as FiltersResponse;
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
 
@@ -46,7 +46,7 @@ export function useOutreachQueue() {
     setLoading(true);
     setError(null);
     try {
-      const { data: pos, error: e1 } = await supabase
+      const { data: pos, error: e1 } = await apiNeon
         .from('purchase_orders')
         .select('id, order_number, status, supplier_id, total_amount, currency, source_order_id, created_at')
         .eq('store_code', brand)
@@ -58,11 +58,11 @@ export function useOutreachQueue() {
       const poIds = orders.map((o) => Number(o.id));
 
       const [supRes, itemRes] = await Promise.all([
-        supabase
+        apiNeon
           .from('suppliers')
           .select('id, name, contact_email, contact_phone, website_url')
           .in('id', supplierIds),
-        supabase
+        apiNeon
           .from('purchase_order_items')
           .select('purchase_order_id, product_name, quantity, unit_price, total_price')
           .in('purchase_order_id', poIds),
@@ -117,7 +117,7 @@ export function useOutreachQueue() {
   }, [load]);
 
   const updateStatus = useCallback(async (id: number, status: string) => {
-    const { error: err } = await supabase
+    const { error: err } = await apiNeon
       .from('purchase_orders')
       .update({ status, updated_at: new Date().toISOString() })
       .eq('id', id);
@@ -129,7 +129,7 @@ export function useOutreachQueue() {
   const markAsDraft = useCallback((id: number) => updateStatus(id, 'rascunho'), [updateStatus]);
 
   const saveContact = useCallback(async (supplierId: number, patch: ContactPatch) => {
-    const { error: err } = await supabase.from('suppliers').update(patch).eq('id', supplierId);
+    const { error: err } = await apiNeon.from('suppliers').update(patch).eq('id', supplierId);
     if (err) throw err;
     setItems((prev) =>
       prev.map((o) =>

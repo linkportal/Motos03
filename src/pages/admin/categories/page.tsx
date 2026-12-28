@@ -4,7 +4,6 @@ import Grid from '@/components/feature/Grid';
 import { type Column } from '@/components/feature/DataTable';
 import { refColumn } from '@/components/feature/RefColumn';
 import ImportCsvModal, { type ImportSummary } from '@/components/feature/ImportCsvModal';
-import supabase from '@/lib/supabase';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import { exportCsv, getCell } from '@/utils/csv';
 import { callManageProducts } from '@/pages/admin/products/components/api';

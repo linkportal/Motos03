@@ -35,3 +35,26 @@
   A mesma tela baixa o zip do código do GitHub. Backup completo
   guardado na máquina do Renato em `Motos03\_Bak\backup-completo-2026-12-27\`
   (BD + código + COMO-RESTAURAR.md).
+- **0.6.0 (28/12/2026) — telas antigas fora do Supabase**: todas as
+  telas/hooks que falavam direto com o Supabase (`supabase.from`,
+  `functions.invoke`, Storage) migraram para a API Neon via
+  `src/lib/apiNeon.ts` (`/api/dados/:tabela`, `/api/invoke/:funcao`,
+  `POST /api/midia` para upload de imagem, servida em
+  `GET /api/midia/:id`). As Edge Functions antigas foram
+  reimplementadas no Worker (admin-finance, admin-read, admin-sql,
+  admin-posts/referrals/b2b/competitors/content/prospecting/recovery,
+  purchasing, automation, dropshipping-trigger, sales-channels,
+  bling-oauth, whatsapp, order-finance, get-my-role,
+  calculate-shipping, create-stripe-checkout; channel-sync
+  history/filters além de testar-conexao/listar-produtos).
+  Cliente logado lê/grava só os próprios dados (carrinho, contato,
+  pedidos); a API confere o token da sessão no provedor de login e o
+  papel em `contacts`. **O que resta do Supabase: só o login (auth)**
+  — o Neon não tem auth próprio e migrar contas/senhas/recuperação
+  não foi feito. Sincronização real Wix/marketplaces (pull/push)
+  responde 501 claro até haver credencial de canal cadastrada
+  (0 de 13 sites em 28/12/2026). Frete Melhor Envio e Stripe só
+  funcionam com os secrets `MELHOR_ENVIO_TOKEN`/`STRIPE_SECRET_KEY`
+  no Worker; sem eles, frete cai na opção reserva e o checkout
+  Stripe avisa e mantém o pedido pendente. Mídia nova fica em
+  `midia_arquivos` no Neon, fora do backup de dados (binário).

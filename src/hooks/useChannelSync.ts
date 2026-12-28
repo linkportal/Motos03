@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 
 export interface SyncCounts {
@@ -78,7 +78,7 @@ export interface OrderPushResult {
 }
 
 async function invoke(body: Record<string, unknown>): Promise<FnResponse> {
-  const { data, error } = await supabase.functions.invoke('channel-sync', { body });
+  const { data, error } = await apiNeon.functions.invoke('channel-sync', { body });
   if (error) {
     // A plataforma devolve mensagens genéricas ("non-2xx status code"). Aqui lemos
     // o corpo real da resposta para mostrar o erro de verdade que o canal enviou.

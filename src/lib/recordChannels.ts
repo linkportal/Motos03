@@ -1,4 +1,4 @@
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 /**
  * CANAL, PAÍS E MOEDA DOS CADASTROS (fornecedores e clientes).
@@ -47,7 +47,7 @@ function normalize(value: Partial<RecordChannelInfo> | null | undefined): Record
 /** Lê o mapa completo. Nunca lança: em caso de erro devolve vazio. */
 export async function loadRecordChannelMap(): Promise<RecordChannelMap> {
   try {
-    const { data, error } = await supabase
+    const { data, error } = await apiNeon
       .from('settings')
       .select('value')
       .eq('key', RECORD_CHANNELS_KEY)
@@ -90,7 +90,7 @@ export async function saveRecordChannel(
     } else {
       current[key] = next;
     }
-    const { error } = await supabase
+    const { error } = await apiNeon
       .from('settings')
       .upsert(
         { key: RECORD_CHANNELS_KEY, value: JSON.stringify(current), updated_at: new Date().toISOString() },

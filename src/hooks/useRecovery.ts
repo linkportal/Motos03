@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
 
@@ -106,7 +106,7 @@ function parseCartItems(raw: unknown): CartItemSnapshot[] {
 }
 
 async function invokeRecovery(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { data, error } = await supabase.functions.invoke('admin-recovery', { body });
+  const { data, error } = await apiNeon.functions.invoke('admin-recovery', { body });
   if (error) {
     const ctx = (error as { context?: { data?: unknown } }).context;
     const serverMsg =

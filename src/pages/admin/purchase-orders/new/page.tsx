@@ -7,7 +7,7 @@ import { usePurchaseKinds } from '@/hooks/usePurchaseKinds';
 import { usePurchaseStatuses } from '@/hooks/usePurchaseStatuses';
 import { usePurchaseOptions } from '@/hooks/usePurchaseOptions';
 import { isDraftSupplier } from '@/lib/draftSupplier';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 interface OrderItem {
   product_name: string;
@@ -57,7 +57,7 @@ export default function NewPurchaseOrder() {
     let cancelled = false;
     (async () => {
       try {
-        const { data, error } = await supabase.functions.invoke('admin-finance', { body: { action: 'list' } });
+        const { data, error } = await apiNeon.functions.invoke('admin-finance', { body: { action: 'list' } });
         if (error || !data) return;
         const conds = (data as { conditions?: { id: number; name: string; installments: number; interest_rate: number }[] })?.conditions || [];
         if (!cancelled) setPaymentConditions(conds);
@@ -95,7 +95,7 @@ export default function NewPurchaseOrder() {
     let cancelled = false;
     (async () => {
       try {
-        const { data, error } = await supabase.from('product_items').select('id, name, stock').eq('status', 'active').order('name');
+        const { data, error } = await apiNeon.from('product_items').select('id, name, stock').eq('status', 'active').order('name');
         if (!error && data && !cancelled) setProducts(data as ProductOption[]);
       } catch {
         // falha ao carregar produtos não bloqueia a criação
@@ -156,7 +156,7 @@ export default function NewPurchaseOrder() {
       if (paymentConditionId && total > 0) {
         const supplier = suppliers.find((s) => s.id === Number(supplierId));
         const cond = paymentConditions.find((c) => c.id === paymentConditionId);
-        const { error: payErr } = await supabase.functions.invoke('admin-finance', {
+        const { error: payErr } = await apiNeon.functions.invoke('admin-finance', {
           body: {
             action: 'createPayable',
             description: orderNumber || `Ordem de compra - ${supplier?.name || ''}`,

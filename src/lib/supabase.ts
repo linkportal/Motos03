@@ -1,3 +1,7 @@
+// SÓ LOGIN (auth). Dados, funções e mídia migraram para a API Neon
+// (src/lib/apiNeon.ts + Worker motos03) em 28/12/2026. Este cliente
+// resta porque o Neon não tem auth próprio: a API confere o token
+// da sessão neste provedor e o papel em contacts (Neon).
 import { createClient } from '@supabase/supabase-js';
 import { fetchWithRetry, hadRecentAuthRefreshNetworkFailure } from '@/lib/db/fetchWithRetry';
 

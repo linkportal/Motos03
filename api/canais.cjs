@@ -95,7 +95,7 @@ function jsonCanais(status, corpo) {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-User-Token, X-Auth-Url, apikey',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-Acesso-Desenvolvimento, X-User-Token, X-Auth-Url, apikey',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     },
   });
@@ -910,8 +910,12 @@ function criarCanais(deps) {
         return jsonCanais(200, await estado(ambiente));
       }
       if (req.method !== 'POST') return jsonCanais(405, { ok: false, erro: 'Use POST nesta rota' });
-      const corpo = await req.json().catch(() => ({}));
+      // clone: ações de channel-sync fora daqui (history, filters, pull...)
+      // são do core (funcoesInvoke) e precisam ler o corpo de novo.
+      const corpo = await req.clone().json().catch(() => ({}));
       if (ehCredencial) return jsonCanais(200, await salvarCredencial(ambiente, objeto(corpo)));
+      const acaoSync = texto(objeto(corpo).acao || objeto(corpo).action).trim();
+      if (acaoSync !== 'testar-conexao' && acaoSync !== 'listar-produtos') return null;
       const r = await channelSync(ambiente, objeto(corpo));
       return jsonCanais(r.status, r.corpo);
     } catch (e) {

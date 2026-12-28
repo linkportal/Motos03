@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { exportCsv } from '@/utils/csv';
 import { formatCellValue, getCellClass, isEmptyValue } from '@/pages/admin/database/components/gridUtils';
 
@@ -80,7 +80,7 @@ export default function SqlConsole() {
   const ping = useCallback(async () => {
     setConnection('checking');
     try {
-      const { data } = await supabase.functions.invoke('admin-sql', { body: { action: 'ping' } });
+      const { data } = await apiNeon.functions.invoke('admin-sql', { body: { action: 'ping' } });
       const payload = data as SqlResponse | null;
       setConnection(payload?.connected ? 'ready' : 'missing');
     } catch {
@@ -107,7 +107,7 @@ export default function SqlConsole() {
     setResults([]);
     const started = Date.now();
     try {
-      const { data, error: fnError } = await supabase.functions.invoke('admin-sql', {
+      const { data, error: fnError } = await apiNeon.functions.invoke('admin-sql', {
         body: { sql: text, allowWrite: writeMode },
       });
       let payload = data as SqlResponse | null;

@@ -1,4 +1,4 @@
-// Testes do Motos03 0.5.3 (Worker motos03 site+API, padrão nomeNN) (api/core.cjs).
+// Testes do Motos03 0.6.0 (Worker motos03 site+API, padrão nomeNN) (api/core.cjs).
 // - Unitários: sempre rodam, sem banco.
 // - Integração: só com DATABASE_URL no ambiente (projeto Neon motos,
 //   connection string só em memória — nunca impressa nem salva).
@@ -21,7 +21,7 @@ const req = (metodo, caminho, corpo, token) => new Request('http://localhost' + 
 });
 
 async function unitarios() {
-  assert.strictEqual(VERSAO, '0.5.3');
+  assert.strictEqual(VERSAO, '0.6.0');
   assert.strictEqual(CATALOGO.length, 6);
   assert.strictEqual(CATALOGO.map((c) => c.letra).join(''), 'ABCDEF');
 
@@ -43,7 +43,7 @@ async function unitarios() {
 
   // Sem DATABASE_URL: configurar responde 503 claro; versao/health ok
   let r = await tratar(req('GET', '/api/versao'), {});
-  assert.deepStrictEqual(await r.json(), { versao: '0.5.3', servico: 'motos03' });
+  assert.deepStrictEqual(await r.json(), { versao: '0.6.0', servico: 'motos03' });
   r = await tratar(req('GET', '/api/configurar'), {});
   assert.strictEqual(r.status, 503);
   assert.ok((await r.json()).erro.includes('DATABASE_URL'));
@@ -100,6 +100,30 @@ async function unitarios() {
   // Mas salvar chave e o interruptor de produção seguem só com token real.
   r = await tratar(reqPasse('POST', '/api/modo', { producao: true }, passe), envDev);
   assert.strictEqual(r.status, 401, 'passe não liga produção');
+
+  // Invoke migradas do Supabase (28/12/2026): Admin sem passe = 401,
+  // com passe passa da auth; desconhecida = 501 claro; frete sem
+  // token cai na opção reserva; Stripe sem chave = 503 claro.
+  r = await tratar(reqPasse('POST', '/api/invoke/admin-finance', { action: 'list' }), envDev);
+  assert.strictEqual(r.status, 401, 'admin-finance sem passe = 401');
+  r = await tratar(reqPasse('POST', '/api/invoke/admin-finance', { action: 'list' }, passe), envDev);
+  assert.strictEqual(r.status, 503, 'admin-finance com passe para no banco ausente');
+  r = await tratar(reqPasse('POST', '/api/invoke/funcao-que-nao-existe', {}, passe), envDev);
+  assert.strictEqual(r.status, 501, 'invoke desconhecida = 501');
+  r = await tratar(req('POST', '/api/invoke/calculate-shipping', { cepDestino: '01310100' }), envDev);
+  assert.strictEqual(r.status, 200, 'frete fallback sem token');
+  const d = await r.json();
+  assert.ok(Array.isArray(d.options) && d.options.length === 1 && d.warning, 'opção reserva + aviso');
+  r = await tratar(req('POST', '/api/invoke/create-stripe-checkout', { items: [{ nome: 'x', preco: 10, quantidade: 1 }] }), envDev);
+  assert.strictEqual(r.status, 503, 'stripe sem chave = 503 claro');
+  r = await tratar(req('POST', '/api/invoke/get-my-role', {}), envDev);
+  assert.strictEqual(r.status, 401, 'get-my-role sem sessão = 401');
+  r = await tratar(reqPasse('POST', '/api/midia', { nome: 'x.jpg', tipo: 'image/jpeg', base64: 'AA==' }), envDev);
+  assert.strictEqual(r.status, 401, 'mídia sem Admin = 401');
+  r = await tratar(reqPasse('POST', '/api/invoke/channel-sync', { action: 'history' }), envDev);
+  assert.strictEqual(r.status, 401, 'channel-sync history sem passe = 401');
+  r = await tratar(reqPasse('POST', '/api/invoke/channel-sync', { action: 'history' }, passe), envDev);
+  assert.strictEqual(r.status, 503, 'channel-sync history com passe para no banco ausente');
 
   console.log('OK unitários: versão, catálogo A–F, padronização, criptografia, 503/403, raiz HTML, passe de desenvolvimento nas chamadas Admin.');
 }

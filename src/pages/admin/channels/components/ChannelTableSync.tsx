@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { useBrand } from '@/hooks/useBrand';
 import { useWixIntegration, type WixSyncMode } from '@/hooks/useWixIntegration';
 import { useChannelSync } from '@/hooks/useChannelSync';
@@ -109,7 +109,7 @@ function CategoriesSync({ channelId, onSynced }: { channelId: number; onSynced?:
       setBusy(action);
       setCounters((c) => ({ ...c, error: null, message: null }));
       try {
-        const { data, error } = await supabase.functions.invoke('wix-sync-table', {
+        const { data, error } = await apiNeon.functions.invoke('wix-sync-table', {
           body: { action, channel_id: channelId },
         });
         const res = (data || {}) as {

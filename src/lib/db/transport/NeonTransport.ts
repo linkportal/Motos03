@@ -1,5 +1,6 @@
 import type { IDataTransport, QueryOptions } from './IDataTransport';
-import { headersAcessoAdmin } from '@/lib/acessoDesenvolvimento';
+import { API_BASE_MOTOS, headersAcessoAdmin } from '@/lib/acessoDesenvolvimento';
+import { headersSessaoUsuario } from '@/lib/sessaoUsuario';
 
 /**
  * Transporte Neon: fala com a API do Motos03 (api/core.js, local ou Worker),
@@ -17,12 +18,13 @@ import { headersAcessoAdmin } from '@/lib/acessoDesenvolvimento';
  * a API recusa o passe.
  */
 export class NeonTransport implements IDataTransport {
-  private base = ((import.meta.env.VITE_MOTOS_API_URL as string) || 'http://localhost:3403').replace(/\/+$/, '');
+  private base = API_BASE_MOTOS;
 
   private async chamar(caminho: string, corpo?: Record<string, unknown>): Promise<unknown> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...headersAcessoAdmin(),
+      ...(await headersSessaoUsuario()),
     };
     const r = await fetch(this.base + caminho, {
       method: corpo ? 'POST' : 'GET',
@@ -31,7 +33,7 @@ export class NeonTransport implements IDataTransport {
     });
     const dados = await r.json().catch(() => null);
     if (!r.ok) {
-      const msg = (dados && (dados as { erro?: string }).erro) || ('API Motos03 HTTP ' + r.status);
+      const msg = (dados && ((dados as { erro?: string }).erro || (dados as { error?: string }).error)) || ('API Motos03 HTTP ' + r.status);
       throw new Error(msg);
     }
     return dados;

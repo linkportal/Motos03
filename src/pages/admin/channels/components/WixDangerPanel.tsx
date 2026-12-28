@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 /**
  * ZONA DE RISCO DO CANAL WIX
@@ -115,7 +115,7 @@ export default function WixDangerPanel({
     setPreviewBusy(true);
     setPreviewError(null);
     try {
-      const { data, error: fnError } = await supabase.functions.invoke('wix-products', {
+      const { data, error: fnError } = await apiNeon.functions.invoke('wix-products', {
         body: { action: 'preview_delete', channel_id: channelId },
       });
       if (fnError) {
@@ -144,7 +144,7 @@ export default function WixDangerPanel({
     setError(null);
     setResult(null);
     try {
-      const { data, error: fnError } = await supabase.functions.invoke('wix-products', {
+      const { data, error: fnError } = await apiNeon.functions.invoke('wix-products', {
         body: {
           action: 'delete_all',
           channel_id: channelId,

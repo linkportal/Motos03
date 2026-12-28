@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 export interface SupplierListing {
   id: number;
@@ -83,7 +83,7 @@ export function useProspecting() {
     setLoading(true);
     setError(null);
     try {
-      const { data, error } = await supabase
+      const { data, error } = await apiNeon
         .from('supplier_listings')
         .select('*, supplier:suppliers(id, name, country, platform, source_type, rating)')
         .eq('store_code', brand)
@@ -100,13 +100,13 @@ export function useProspecting() {
 
   const loadOptions = useCallback(async () => {
     const [pRes, sRes] = await Promise.all([
-      supabase
+      apiNeon
         .from('product_items')
         .select('id, name, price, stock, category_id')
         .eq('status', 'active')
         .eq('store_code', brand)
         .order('name', { ascending: true }),
-      supabase
+      apiNeon
         .from('suppliers')
         .select('id, name, country, platform, source_type, rating, active')
         .eq('active', true)

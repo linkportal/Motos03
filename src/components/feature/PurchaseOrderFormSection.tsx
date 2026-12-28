@@ -5,7 +5,7 @@ import { usePurchaseStatuses } from '@/hooks/usePurchaseStatuses';
 import { usePurchaseKinds } from '@/hooks/usePurchaseKinds';
 import { usePurchaseOptions } from '@/hooks/usePurchaseOptions';
 import { isDraftSupplier } from '@/lib/draftSupplier';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 interface ProductOption {
   id: number;
@@ -124,7 +124,7 @@ export default function PurchaseOrderFormSection({
     let cancelled = false;
     (async () => {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await apiNeon
           .from('product_items')
           .select('id, name, stock')
           .eq('status', 'active')
@@ -143,7 +143,7 @@ export default function PurchaseOrderFormSection({
     let cancelled = false;
     (async () => {
       try {
-        const { data } = await supabase.from('settings').select('key,value');
+        const { data } = await apiNeon.from('settings').select('key,value');
         if (cancelled || !data) return;
         const map: Record<string, string> = {};
         for (const row of data as Array<{ key: string; value: string }>) map[row.key] = row.value;

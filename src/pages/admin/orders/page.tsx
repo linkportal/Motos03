@@ -4,7 +4,7 @@ import AdminLayout from '@/components/feature/AdminLayout';
 import SectionShell, { type SectionView } from '@/components/feature/SectionShell';
 import ImportCsvModal, { type ImportSummary } from '@/components/feature/ImportCsvModal';
 import { exportCsv, getCell, csvNumber, parseItemsCell } from '@/utils/csv';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import OrderFormModal, { type OrderFormOrder } from './components/OrderFormModal';
 import ConfirmDialog from '@/components/base/ConfirmDialog';
@@ -94,8 +94,8 @@ export default function AdminOrders() {
         const rows = await transport.selectAll('order_headers', { order: 'created_at', ascending: false });
         data = rows as OrderHeader[];
       } catch {
-        // Fallback direto via supabase-js
-        const { data: sdkData, error: err } = await supabase
+        // Leitura direta pela API Neon
+        const { data: sdkData, error: err } = await apiNeon
           .from('order_headers')
           .select('*')
           .order('created_at', { ascending: false });
@@ -126,7 +126,7 @@ export default function AdminOrders() {
     if (orderItems[orderId]) return;
     setItemsLoading((prev) => ({ ...prev, [orderId]: true }));
     try {
-      const { data, error: err } = await supabase
+      const { data, error: err } = await apiNeon
         .from('order_items')
         .select('*')
         .eq('order_id', orderId);
@@ -153,7 +153,7 @@ export default function AdminOrders() {
     setUpdatingStatus(orderId);
     setStatusMsg(null);
     try {
-      const { error: err } = await supabase
+      const { error: err } = await apiNeon
         .from('order_headers')
         .update({ status: newStatus })
         .eq('id', orderId);
@@ -172,7 +172,7 @@ export default function AdminOrders() {
         const phone = order?.recipient?.phone || '';
         if (phone) {
           const total = order ? calcTotal(order) : 0;
-          supabase.functions
+          apiNeon.functions
             .invoke('whatsapp', {
               body: {
                 action: 'notify',
@@ -248,10 +248,10 @@ export default function AdminOrders() {
         const items = parseItemsCell(getCell(r, ['itens', 'items']));
         const rawId = getCell(r, ['id']);
         if (rawId && orders.some((o) => String(o.id) === rawId)) {
-          await supabase.from('order_headers').update({ status }).eq('id', Number(rawId));
+          await apiNeon.from('order_headers').update({ status }).eq('id', Number(rawId));
           updated++;
         } else {
-          const { data, error: err } = await supabase
+          const { data, error: err } = await apiNeon
             .from('order_headers')
             .insert({
               customer_id: null,
@@ -270,7 +270,7 @@ export default function AdminOrders() {
           if (err) throw err;
           if (!data) throw new Error('Falha ao criar pedido.');
           if (items.length > 0) {
-            const { error: err2 } = await supabase.from('order_items').insert(
+            const { error: err2 } = await apiNeon.from('order_items').insert(
               items.map((it) => ({
                 order_id: data.id,
                 product_id: '',
@@ -297,9 +297,9 @@ export default function AdminOrders() {
     if (!deletingOrder) return;
     setStatusMsg(null);
     try {
-      const { error: itemsErr } = await supabase.from('order_items').delete().eq('order_id', deletingOrder.id);
+      const { error: itemsErr } = await apiNeon.from('order_items').delete().eq('order_id', deletingOrder.id);
       if (itemsErr) throw itemsErr;
-      const { error: err } = await supabase.from('order_headers').delete().eq('id', deletingOrder.id);
+      const { error: err } = await apiNeon.from('order_headers').delete().eq('id', deletingOrder.id);
       if (err) throw err;
       setOrders((prev) => prev.filter((o) => o.id !== deletingOrder.id));
       setOrderItems((prev) => {

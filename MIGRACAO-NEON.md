@@ -312,3 +312,88 @@ o secret inicial — é um clique só, na tela, nunca no chat:
    tabelas em CSV/JSON pelo painel) e entregar a pasta/acesso; aí o
    importador roda em simulação, confere contagens e produto 29, e
    só depois `--aplicar` e a virada da flag Neon no front.
+
+## Teste da configurar (24/12/2026)
+
+Autorizado pelo Renato, valores só em memória: A presente;
+B conecta no projeto motos/neondb (44 tabelas, endpoint confere);
+C funciona (lista 20 projetos); **D Cloudflare 401 Invalid API
+Token** (mesma cópia inválida do vfp/vfp05-antigo); E presente
+(não conferível sem token válido); F presente. Nomes já
+padronizados (`DATABASE_URL`, `NEON_API_KEY` sem espaço).
+motos03-api 0.2.0 no ar, health "sem DATABASE_URL", escrita
+desligada. Secret não aplicado por falta de token válido:
+Renato cria token novo (Workers Scripts: Edit), salva na letra D
+da configurar do motos, e o Aplicar grava DATABASE_URL+ADMIN_TOKEN.
+
+## Backup da máquina importado 24/12/2026 (cartão 3)
+
+Renato indicou a pasta de backup nesta máquina:
+`C:\Dados\OneDrive\Codigo\MeuCodigo\Motos\Motos02\backups`
+(o PC "Servidor" estava offline no primeiro acesso e voltou minutos depois).
+
+Conteúdo encontrado (só leitura, nada executado):
+- `backup-2026-12-24.json` (689.893 bytes, gerado 24/12/2026 05:09 UTC) —
+  backup do banco, formato do Admin (`app: readdy-backup`, versão 1):
+  46 tabelas, 994 linhas.
+- `code\` — 4 zips de código de 06/12/2026 (~997 KB cada):
+  `codigo-20261206-121200.zip`, `antes-restore-20261206-121250.zip`,
+  `codigo-20261206-122816.zip`, `codigo-20261206-123008.zip`.
+
+Importação feita ao Neon projeto `motos` (`dark-hall-52346207`, banco
+`neondb`) com `scripts/importar-supabase-neon.cjs` (simulação antes,
+depois `--aplicar`), preservando ids. Antes: 44 tabelas, todas vazias
+exceto `configurar` (6 itens, intacta). Ajustes necessários:
+- 9 tabelas do backup faltavam no Neon — criadas e adicionadas a
+  `db/schema-neon.sql` e à lista do importador: promotions, blog_posts,
+  videos (3 linhas cada) e coupons, cart_recovery,
+  fulfillment_processed, import_orders, import_order_items,
+  channel_site_code_versions (vazias). Neon motos agora tem 53 tabelas.
+- `settings` (59 chaves, sem id na origem): ids 1–59 atribuídos na
+  importação; `value` é texto na origem e foi gravado como JSON-string
+  no jsonb, voltando como o mesmo texto para o front.
+- `order_headers.customer_id` UUID em 5 linhas não cabe na coluna
+  bigint: valor original preservado em `dados`.
+- `channel_sites.api_key_encrypted`/`api_key_last4` (4 linhas) NÃO
+  foram copiados: credencial cifrada da origem não vai para o banco
+  novo; as chaves de canal precisam ser recadastradas no Admin.
+
+Conferência final: contagens origem = destino nas 46 tabelas
+(product_items 85, product_categories 45, contacts 132,
+product_custom_values 276, order_headers 23, order_items 27,
+settings 59, sync_history 64 etc.; total 994 linhas).
+**Produto 29 não existe mais com esse id**: o "Volt R1 BD Neon aqui
+local 23.12.26" está no backup e no Neon com **id 100000**
+(preço 32994 conferido). A flag Neon do site continua **desligada**;
+nada foi apagado nem publicado. A cópia do backup baixada para a VM
+foi apagada depois da importação.
+
+Campo de backup nas `configurar` (só nome/presença, valores não lidos,
+exceto o caminho do motos): motos já tinha `PASTA_BACKUP` registrado,
+mas apontando para `C:\Dados\OneDrive\Codigo\MeuCodigo\Motos\Motos03\_Bak`
+(pasta que só contém um marcador "( o último veio de = bak 2026.12.06
+na pasta Motos02 )") — **não foi sobrescrito**; Renato decide se troca
+para `...\Motos02\backups`. Logzz e invista-top têm `PASTA_BACKUP`;
+vfp (banco vfp05) e o banco vfp05 aposentado no projeto kaiross têm
+`Backups`; kaiross (`configuracoes`) não tem campo de backup.
+Os outros 15 projetos Neon ainda não têm tabela `configurar`.
+
+O que falta (Renato): 1) decidir o caminho definitivo do
+`PASTA_BACKUP` do motos; 2) secret inicial `DATABASE_URL` no Worker
+`motos03-api` + token Cloudflare novo na letra D (passo já descrito
+acima) para a tela de chaves abrir e o Aplicar funcionar; 3) só
+depois, com a conferência fechada, virar a flag Neon do front.
+
+## 28/12/2026 — fim do Supabase direto nas telas (0.6.0)
+
+Inventário: 90 referências a `@/lib/supabase` em `src/`, ~140
+chamadas `.from`, 52 `functions.invoke`, 2 Storage. Tudo migrado
+para a API Neon (`apiNeon`), incluindo checkout, carrinho, pedidos
+do cliente, CRM, financeiro, compras, canais, database e upload de
+imagem. Restante em `src/`: somente `supabase.auth` (login/sessão)
+em `useAuth`, página de auth e `sessaoUsuario` — a API confere o
+token e o papel em `contacts`. Tabelas que só existiam nas Edge
+Functions (b2b_price_items, promotions, blog_posts, videos, coupons,
+cart_recovery, fulfillment_processed, import_orders,
+import_order_items, channel_site_code_versions, admin_users,
+midia_arquivos) são criadas pela API se faltarem.

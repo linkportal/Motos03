@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 
 /**
@@ -63,16 +63,16 @@ export function useChannelScope(): ChannelScopeData {
     (async () => {
       try {
         const [site, products, categories, contacts, orders, interactions] = await Promise.all([
-          supabase
+          apiNeon
             .from('channel_sites')
             .select('id, name, channel_key')
             .eq('id', channelId)
             .maybeSingle(),
-          supabase.from('product_channel_links').select('product_id').eq('channel_id', channelId).limit(2000),
-          supabase.from('product_categories').select('id').eq('channel_id', channelId).limit(2000),
-          supabase.from('contacts').select('id').eq('channel_id', channelId).limit(2000),
-          supabase.from('order_headers').select('id').eq('channel_id', channelId).limit(2000),
-          supabase.from('crm_interactions').select('id').eq('channel_id', channelId).limit(2000),
+          apiNeon.from('product_channel_links').select('product_id').eq('channel_id', channelId).limit(2000),
+          apiNeon.from('product_categories').select('id').eq('channel_id', channelId).limit(2000),
+          apiNeon.from('contacts').select('id').eq('channel_id', channelId).limit(2000),
+          apiNeon.from('order_headers').select('id').eq('channel_id', channelId).limit(2000),
+          apiNeon.from('crm_interactions').select('id').eq('channel_id', channelId).limit(2000),
         ]);
         if (!alive) return;
 

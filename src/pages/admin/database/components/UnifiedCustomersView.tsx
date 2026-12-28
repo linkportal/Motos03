@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { exportCsv } from '@/utils/csv';
 
 const PAGE_SIZE = 20;
@@ -152,7 +152,7 @@ export default function UnifiedCustomersView({ onTotalChange }: Props) {
     setError(null);
     try {
       // O servidor devolve a tabela inteira numa única resposta, paginando por dentro.
-      const res = await supabase.functions.invoke('admin-read', {
+      const res = await apiNeon.functions.invoke('admin-read', {
         body: { action: 'listAll', table: 'contacts', orderColumn: 'id', orderAscending: false },
       });
       if (res.error) throw new Error(res.error.message || 'Falha ao consultar contatos');
@@ -266,7 +266,7 @@ export default function UnifiedCustomersView({ onTotalChange }: Props) {
     setSavingId(row.id);
     setRowError(null);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-read', {
+      const { data, error: fnErr } = await apiNeon.functions.invoke('admin-read', {
         body: {
           action: 'updateContactMeta',
           id: row.id,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { DEFAULT_PURCHASE_CHANNELS } from '@/lib/purchaseChannels';
 
@@ -41,7 +41,7 @@ export function useChannelMeta() {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: err } = await supabase
+      const { data, error: err } = await apiNeon
         .from('settings')
         .select('value')
         .eq('key', CHANNEL_META_KEY)
@@ -73,7 +73,7 @@ export function useChannelMeta() {
       const next: MetaMap = { ...meta, [key]: { ...(meta[key] || {}), ...patch } };
       setMeta(next);
       try {
-        const { error: err } = await supabase
+        const { error: err } = await apiNeon
           .from('settings')
           .upsert(
             { key: CHANNEL_META_KEY, value: JSON.stringify(next), updated_at: new Date().toISOString() },

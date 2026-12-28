@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
 import { inventoryValue, marginPercent } from '@/utils/costing';
@@ -77,7 +77,7 @@ function num(v: unknown): number {
  * edição da tabela de Custeio parecia "não salvar".
  */
 async function callPurchasingAction(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { data, error } = await supabase.functions.invoke('purchasing', { body });
+  const { data, error } = await apiNeon.functions.invoke('purchasing', { body });
   if (error) {
     const ctx = (error as { context?: { data?: unknown } }).context;
     const serverMsg =
@@ -106,31 +106,31 @@ export function useCosting() {
     setError(null);
     try {
       const [prodRes, catRes, taxRes, movRes, layerRes, closeRes, revalRes] = await Promise.all([
-        supabase
+        apiNeon
           .from('product_items')
           .select('id, name, stock, cost_price, price, cost_method, tax_profile_id, category_id')
           .eq('store_code', brand)
           .order('name'),
-        supabase.from('product_categories').select('id, name').eq('store_code', brand),
-        supabase.from('tax_profiles').select('id, name').eq('store_code', brand),
-        supabase
+        apiNeon.from('product_categories').select('id, name').eq('store_code', brand),
+        apiNeon.from('tax_profiles').select('id, name').eq('store_code', brand),
+        apiNeon
           .from('product_cost_movements')
           .select('*')
           .eq('store_code', brand)
           .order('created_at', { ascending: false })
           .limit(500),
-        supabase
+        apiNeon
           .from('stock_valuation_layers')
           .select('*')
           .eq('store_code', brand)
           .order('created_at', { ascending: false })
           .limit(500),
-        supabase
+        apiNeon
           .from('cost_closings')
           .select('*')
           .eq('store_code', brand)
           .order('period', { ascending: false }),
-        supabase
+        apiNeon
           .from('cost_revaluations')
           .select('*')
           .eq('store_code', brand)

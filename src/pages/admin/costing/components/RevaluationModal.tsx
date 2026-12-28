@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { useBrand } from '@/hooks/useBrand';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { REVALUATION_METHOD_LABELS } from '@/utils/costing';
@@ -34,7 +34,7 @@ export default function RevaluationModal({ onClose, onApply }: Props) {
 
   useEffect(() => {
     (async () => {
-      const { data } = await supabase
+      const { data } = await apiNeon
         .from('purchase_orders')
         .select('id, order_number, status, total_amount, currency')
         .eq('store_code', brand)

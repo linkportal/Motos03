@@ -1,73 +1,39 @@
-import type { IDataTransport } from './IDataTransport';
-import { SupabaseTransport } from './SupabaseTransport';
-import { RestTransport } from './RestTransport';
+import type { IDataTransport, QueryOptions } from './IDataTransport';
 import { NeonTransport } from './NeonTransport';
 
-/** Backend de dados: 'neon' usa a API nova; qualquer outro valor mantém Supabase. */
-export const DATA_BACKEND = (import.meta.env.VITE_DATA_BACKEND as string) || 'supabase';
-
 /**
- * Transporte robusto que tenta o supabase-js primeiro (com headers corretos),
- * e em caso de falha usa o RestTransport com X-Client-Info.
- * Implementa o padrão Polimorfismo: ambos os transportes implementam IDataTransport.
+ * Transporte de dados do Motos03: API Neon (Worker `motos03`).
+ * O nome FallbackTransport ficou do tempo do Supabase para não mexer
+ * em todas as telas/repositórios; hoje ele só delega ao NeonTransport.
+ * Não há mais leitura/escrita direta no Supabase: o que resta dele é
+ * só o login (auth), conferido pela API a cada chamada.
  */
+export const DATA_BACKEND = 'neon';
+
 export class FallbackTransport implements IDataTransport {
-  private primary = new SupabaseTransport();
-  private fallback = new RestTransport();
-  private neon = DATA_BACKEND === 'neon' ? new NeonTransport() : null;
+  private neon = new NeonTransport();
 
-  private async tryBoth<T>(fn: (t: IDataTransport) => Promise<T>): Promise<T> {
-    if (this.neon) return fn(this.neon);
-    try {
-      return await fn(this.primary);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      // Só faz fallback em erros de rede/autenticação do gateway (403, 401, 500)
-      if (msg.includes('403') || msg.includes('401') || msg.includes('500') || msg.includes('fetch')) {
-        return await fn(this.fallback);
-      }
-      throw err;
-    }
+  selectAll(table: string, options?: QueryOptions): Promise<unknown[]> {
+    return this.neon.selectAll(table, options);
   }
 
-  async selectAll(table: string, options?: import('./IDataTransport').QueryOptions): Promise<unknown[]> {
-    return this.tryBoth((t) => t.selectAll(table, options));
+  selectSingle(table: string, idColumn: string, idValue: unknown, columns?: string): Promise<unknown | null> {
+    return this.neon.selectSingle(table, idColumn, idValue, columns);
   }
 
-  async selectSingle(table: string, idColumn: string, idValue: unknown, columns?: string): Promise<unknown | null> {
-    return this.tryBoth((t) => t.selectSingle(table, idColumn, idValue, columns));
+  insert(table: string, data: Record<string, unknown> | Record<string, unknown>[]): Promise<unknown> {
+    return this.neon.insert(table, data);
   }
 
-  async insert(table: string, data: Record<string, unknown> | Record<string, unknown>[]): Promise<unknown> {
-    return this.tryBoth((t) => t.insert(table, data));
+  update(table: string, data: Record<string, unknown>, match: Record<string, unknown>): Promise<unknown> {
+    return this.neon.update(table, data, match);
   }
 
-  async update(table: string, data: Record<string, unknown>, match: Record<string, unknown>): Promise<unknown> {
-    return this.tryBoth((t) => t.update(table, data, match));
+  delete(table: string, match: Record<string, unknown>): Promise<unknown> {
+    return this.neon.delete(table, match);
   }
 
-  async delete(table: string, match: Record<string, unknown>): Promise<unknown> {
-    return this.tryBoth((t) => t.delete(table, match));
-  }
-
-  async invoke(functionName: string, body?: Record<string, unknown>): Promise<unknown> {
-    // Chamadas de Edge Function são especiais: o supabase-js esconde o corpo do
-    // erro atrás de "Edge Function returned a non-2xx status code" e, em alguns
-    // gateways, a própria requisição é barrada. Por isso tentamos o transporte
-    // primário e, em QUALQUER falha, repetimos via fetch com os headers do
-    // gateway. O erro que realmente importa é o do transporte que chegou ao
-    // servidor (mensagem real da função).
-    if (this.neon) return this.neon.invoke(functionName, body);
-    try {
-      return await this.primary.invoke(functionName, body);
-    } catch (primaryErr) {
-      try {
-        return await this.fallback.invoke(functionName, body);
-      } catch (fallbackErr) {
-        const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : '';
-        const isGeneric = !fbMsg || /non-2xx/i.test(fbMsg);
-        throw isGeneric ? primaryErr : fallbackErr;
-      }
-    }
+  invoke(functionName: string, body?: Record<string, unknown>): Promise<unknown> {
+    return this.neon.invoke(functionName, body);
   }
 }

@@ -302,10 +302,9 @@ const todasRotas: RouteObject[] = [
   },
 ];
 
-// Admin reativado em 27/12/2026 a pedido do Renato (antes, /admin*
-// redirecionava para o Dinka02). Reversível: ADMIN_ATIVO = false
-// volta a redirecionar /admin* para o Dinka02 (nenhuma página apagada).
-// A vitrine (/, /produtos, /produto/:id, carrinho, checkout) não muda.
+// Admin liberado de novo por ordem do Renato (28/12/2026): ainda
+// faltam coisas no Dinka02. ADMIN_ATIVO = false voltaria a
+// redirecionar /admin* para o Dinka02 (nenhuma página apagada).
 const ADMIN_ATIVO = true;
 function RedirecionarGestao() {
   useEffect(() => {

@@ -348,10 +348,12 @@ async function main() {
       'Shopee só fez GET');
 
     const antes = rede.chamadas.length;
+    // Ações fora de testar-conexao/listar-produtos são do core
+    // (funcoesInvoke responde 501 claro); canais devolve null e
+    // nenhuma escrita na Shopee é tentada.
     const r = await canais.tratar(req('POST', '/api/invoke/channel-sync',
       { acao: 'enviar-produtos', canal: 'shopee' }), ENV);
-    assert.strictEqual(r.status, 400);
-    assert.ok((await r.json()).erro.includes('somente leitura'));
+    assert.strictEqual(r, null);
     assert.strictEqual(rede.chamadas.length, antes, 'escrita na Shopee nem tenta');
     console.log('OK listar-produtos: 5 canais normalizados; Shopee somente leitura.');
   }

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 const MARKETPLACES: { key: string; label: string }[] = [
   { key: 'nuvemshop', label: 'Nuvemshop' },
@@ -29,7 +29,7 @@ export function useProductSiteSync() {
     try {
       // Wix — sincronização por produto (só faz sentido se o Wix estiver conectado).
       try {
-        const { data, error } = await supabase.functions.invoke('wix-products', {
+        const { data, error } = await apiNeon.functions.invoke('wix-products', {
           body: { action: 'sync_product', product_id: productId, source: 'automatic' },
         });
         const err = (data as { error?: string } | null)?.error;
@@ -41,7 +41,7 @@ export function useProductSiteSync() {
       // Nuvemshop / Mercado Livre / Shopee — envio do produto específico.
       for (const mp of MARKETPLACES) {
         try {
-          const { data, error } = await supabase.functions.invoke('channel-sync', {
+          const { data, error } = await apiNeon.functions.invoke('channel-sync', {
             body: { action: 'push_product', channel_key: mp.key, product_id: productId },
           });
           const err = (data as { error?: string } | null)?.error;

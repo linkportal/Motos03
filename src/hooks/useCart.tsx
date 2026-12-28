@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import type { MotorcycleProduct } from '@/types/product';
 import { trackAddToCart } from '@/lib/tracking';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { useAuth } from '@/hooks/useAuth';
 
 export interface CartItem {
@@ -41,7 +41,7 @@ function mergeCarts(dbItems: CartItem[], localItems: CartItem[]): CartItem[] {
 
 async function persistCart(userId: string, items: CartItem[]) {
   try {
-    await supabase
+    await apiNeon
       .from('carts')
       .upsert(
         {
@@ -57,7 +57,7 @@ async function persistCart(userId: string, items: CartItem[]) {
 }
 
 async function loadCart(userId: string): Promise<CartItem[]> {
-  const { data } = await supabase
+  const { data } = await apiNeon
     .from('carts')
     .select('items')
     .eq('user_id', userId)

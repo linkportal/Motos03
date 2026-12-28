@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Navbar from '@/components/feature/Navbar';
 import Footer from '@/components/feature/Footer';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { useSettings } from '@/hooks/useSettings';
 import { trackPurchase } from '@/lib/tracking';
 
@@ -36,7 +36,7 @@ export default function OrderConfirmed() {
     const fetchOrder = async () => {
       try {
         if (sessionId) {
-          const { data } = await supabase
+          const { data } = await apiNeon
             .from('order_headers')
             .select('id,status,payment_provider,subtotal_items,shipping_total,currency')
             .eq('checkout_session_id', sessionId)
@@ -47,7 +47,7 @@ export default function OrderConfirmed() {
             trackPurchase(total, String(data.id));
           }
         } else if (orderId) {
-          const { data } = await supabase
+          const { data } = await apiNeon
             .from('order_headers')
             .select('id,status,payment_provider,subtotal_items,shipping_total,currency')
             .eq('id', Number(orderId))

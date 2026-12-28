@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 
 export interface ProductVariant {
   id: number;
@@ -37,12 +37,12 @@ export function useProductVariants(productId?: number) {
       setLoading(true);
       try {
         const [variantRes, skuRes] = await Promise.all([
-          supabase
+          apiNeon
             .from('product_variants')
             .select('id, name, options, sort_order')
             .eq('product_id', productId)
             .order('sort_order', { ascending: true }),
-          supabase
+          apiNeon
             .from('product_skus')
             .select('id, label, options, price, stock')
             .eq('product_id', productId),

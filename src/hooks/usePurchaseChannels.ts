@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 import { useBrand } from '@/hooks/useBrand';
 import { calcLandedCost } from '@/utils/landedCost';
@@ -69,7 +69,7 @@ export function usePurchaseChannels() {
   const [error, setError] = useState<string | null>(null);
 
   const loadSuppliers = useCallback(async () => {
-    const { data, error: err } = await supabase
+    const { data, error: err } = await apiNeon
       .from('suppliers')
       .select('id, name, platform, country')
       .eq('store_code', brand);
@@ -78,7 +78,7 @@ export function usePurchaseChannels() {
   }, [brand]);
 
   const loadClients = useCallback(async () => {
-    const { data, error: err } = await supabase
+    const { data, error: err } = await apiNeon
       .from('contacts')
       .select('id, canal, plataforma')
       .eq('store_code', brand);
@@ -129,7 +129,7 @@ export function usePurchaseChannels() {
       setSaving(true);
       setError(null);
       try {
-        const { error: err } = await supabase
+        const { error: err } = await apiNeon
           .from('settings')
           .upsert(
             { key: SETTINGS_KEY, value: serializeCatalog(next, hidden), updated_at: new Date().toISOString() },
@@ -265,10 +265,10 @@ export function usePurchaseComparison() {
     setError(null);
     try {
       const [linksRes, supRes, prodRes, catRes] = await Promise.all([
-        supabase.from('product_suppliers').select('*').eq('store_code', brand),
-        supabase.from('suppliers').select('id, name, platform').eq('store_code', brand),
-        supabase.from('product_items').select('id, name, category_id').eq('store_code', brand),
-        supabase.from('product_categories').select('id, name'),
+        apiNeon.from('product_suppliers').select('*').eq('store_code', brand),
+        apiNeon.from('suppliers').select('id, name, platform').eq('store_code', brand),
+        apiNeon.from('product_items').select('id, name, category_id').eq('store_code', brand),
+        apiNeon.from('product_categories').select('id, name'),
       ]);
       if (linksRes.error) throw linksRes.error;
 

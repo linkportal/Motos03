@@ -4,7 +4,6 @@ import AdminLayout from '@/components/feature/AdminLayout';
 import SectionShell, { type SectionView } from '@/components/feature/SectionShell';
 import Grid, { type GridColumn } from '@/components/feature/Grid';
 import ImportCsvModal, { type ImportSummary } from '@/components/feature/ImportCsvModal';
-import supabase from '@/lib/supabase';
 import { FallbackTransport } from '@/lib/db/transport/FallbackTransport';
 import { exportCsv, getCell, csvNumber } from '@/utils/csv';
 import { useBrand } from '@/hooks/useBrand';

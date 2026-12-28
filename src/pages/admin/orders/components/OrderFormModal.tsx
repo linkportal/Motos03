@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { useBrand } from '@/hooks/useBrand';
 
 const STATUS_OPTIONS = [
@@ -111,7 +111,7 @@ export default function OrderFormModal({ order, onClose, onSaved }: OrderFormMod
     setAddress(r.address || '');
     (async () => {
       try {
-        const { data, error } = await supabase.from('order_items').select('*').eq('order_id', orderId);
+        const { data, error } = await apiNeon.from('order_items').select('*').eq('order_id', orderId);
         if (error) throw error;
         if (data && data.length > 0) {
           setItems(data.map((i) => ({ product_name: i.product_name, quantity: i.quantity, unit_price: Number(i.unit_price) })));
@@ -162,13 +162,13 @@ export default function OrderFormModal({ order, onClose, onSaved }: OrderFormMod
 
       let orderId: number | null = null;
       if (order) {
-        const { error } = await supabase.from('order_headers').update(payload).eq('id', order.id);
+        const { error } = await apiNeon.from('order_headers').update(payload).eq('id', order.id);
         if (error) throw error;
-        const { error: delErr } = await supabase.from('order_items').delete().eq('order_id', order.id);
+        const { error: delErr } = await apiNeon.from('order_items').delete().eq('order_id', order.id);
         if (delErr) throw delErr;
         orderId = order.id;
       } else {
-        const { data, error } = await supabase
+        const { data, error } = await apiNeon
           .from('order_headers')
           .insert({ ...payload, customer_id: null, store_code: brand })
           .select('id')
@@ -178,7 +178,7 @@ export default function OrderFormModal({ order, onClose, onSaved }: OrderFormMod
       }
 
       if (orderId != null) {
-        const { error: itemsErr } = await supabase.from('order_items').insert(
+        const { error: itemsErr } = await apiNeon.from('order_items').insert(
           items.map((i) => ({
             order_id: orderId,
             product_id: '',

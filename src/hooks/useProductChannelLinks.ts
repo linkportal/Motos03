@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import supabase from '@/lib/supabase';
+import { apiNeon } from '@/lib/apiNeon';
 import { extractErrorMessage } from '@/lib/db/utils';
 
 /** productId -> lista de canais onde o produto já existe (ex.: ['wix','nuvemshop']). */
@@ -26,7 +26,7 @@ export function useProductChannelLinks() {
     setLoading(true);
     setError(null);
     try {
-      const { data, error: err } = await supabase
+      const { data, error: err } = await apiNeon
         .from('product_channel_links')
         .select('product_id, channel_key');
       if (err) throw err;
