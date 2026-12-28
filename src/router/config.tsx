@@ -302,11 +302,11 @@ const todasRotas: RouteObject[] = [
   },
 ];
 
-// Gestão absorvida pelo Dinka02 (27/12/2026): o Admin daqui fica
-// desativado e /admin* redireciona para o Dinka02. Reversível:
-// ADMIN_ATIVO = true religa todas as rotas (nenhuma página apagada).
+// Admin reativado em 27/12/2026 a pedido do Renato (antes, /admin*
+// redirecionava para o Dinka02). Reversível: ADMIN_ATIVO = false
+// volta a redirecionar /admin* para o Dinka02 (nenhuma página apagada).
 // A vitrine (/, /produtos, /produto/:id, carrinho, checkout) não muda.
-const ADMIN_ATIVO = false;
+const ADMIN_ATIVO = true;
 function RedirecionarGestao() {
   useEffect(() => {
     window.location.replace("https://dinka02.linkportal.workers.dev/");
