@@ -23,11 +23,44 @@ function sqlMock(linhasIniciais) {
     { channel_type: 'sales', is_primary: true, store_code: 'moto', site_url: null,
       api_key_encrypted: null, api_key_last4: null, dados: {}, updated_at: null }, l));
   const chamadas = [];
+  const publicacoes = [];
+  let seqPublicacao = 1;
   const copia = (l) => JSON.parse(JSON.stringify(l));
   const sql = async (query, params) => {
     chamadas.push({ query, params });
     const q = query.replace(/\s+/g, ' ').trim();
     if (q.startsWith('alter table channel_sites')) return [];
+    if (q.startsWith('create table if not exists publicacoes_canal')) return [];
+    if (q.startsWith('create unique index if not exists publicacoes_canal')) return [];
+    if (q.includes('from publicacoes_canal where channel_site_id')) {
+      const r = publicacoes.find((x) => x.channel_site_id === params[0] && x.chave === params[1]);
+      return r ? [copia(r)] : [];
+    }
+    if (q.startsWith('insert into publicacoes_canal')) {
+      if (publicacoes.some((x) => x.channel_site_id === params[0] && x.chave === params[2])) return [];
+      const r = { id: seqPublicacao++, channel_site_id: params[0], canal: params[1],
+        chave: params[2], estado: 'enviando', external_id: null, url: null,
+        erro: null, dados: JSON.parse(params[3]), atualizado_em: new Date().toISOString() };
+      publicacoes.push(r);
+      return [{ id: r.id }];
+    }
+    if (q.includes("update publicacoes_canal set estado = 'enviando'")) {
+      const r = publicacoes.find((x) => x.id === params[0] && x.estado === params[1]);
+      if (!r) return [];
+      r.estado = 'enviando'; r.erro = null; r.atualizado_em = new Date().toISOString();
+      return [{ id: r.id }];
+    }
+    if (q.includes("update publicacoes_canal set estado = 'publicado'")) {
+      const r = publicacoes.find((x) => x.id === params[2]);
+      if (r) { r.estado = 'publicado'; r.external_id = params[0]; r.url = params[1]; r.erro = null; }
+      return [];
+    }
+    if (q.includes("update publicacoes_canal set estado = 'erro'")) {
+      const r = publicacoes.find((x) => x.id === params[3]);
+      if (r) { r.estado = 'erro'; r.external_id = params[0] || r.external_id;
+        r.url = params[1] || r.url; r.erro = params[2]; }
+      return [];
+    }
     if (q.startsWith('update channel_sites set site_id = dados')) return [];
     if (q.startsWith('update channel_sites set site_url = dados')) return [];
     if (q.startsWith('select ') && q.includes('where id = $1')) {
@@ -68,7 +101,7 @@ function sqlMock(linhasIniciais) {
     }
     throw new Error('sql mock não conhece a consulta: ' + q);
   };
-  return { sql, linhas, chamadas };
+  return { sql, linhas, chamadas, publicacoes };
 }
 
 // ---- fetch mockado dos 5 canais (modo ok | erro) ----
@@ -79,7 +112,82 @@ function fetchMock(modo) {
     const u = String(url);
     const metodo = (init && init.method) || 'GET';
     chamadas.push({ url: u, metodo, headers: (init && init.headers) || {}, body: init && init.body });
-    const erro = modo === 'erro';
+    const modoAtual = modo && typeof modo === 'object' ? modo.atual : modo;
+    const erro = modoAtual === 'erro';
+
+    // ---- publicação (publicar-produto) ----
+    if (u === 'https://api.mercadolibre.com/items' && metodo === 'POST') {
+      const corpo = JSON.parse(init.body);
+      assert.strictEqual(corpo.category_id, 'MLB1234');
+      assert.strictEqual(corpo.currency_id, 'BRL');
+      assert.ok(corpo.pictures[0].source.startsWith('https://'));
+      assert.ok(corpo.attributes.some((a) => a.id === 'SELLER_SKU'));
+      if (modoAtual === 'erro-publicar') return resp(400, { message: 'Validation error',
+        cause: [{ code: 'item.attribute.missing', message: 'Falta atributo BRAND' }] });
+      return resp(201, { id: 'MLB999', status: 'active',
+        permalink: 'https://produto.mercadolivre.com.br/MLB-999-capacete' });
+    }
+    if (u === 'https://api.mercadolibre.com/items/MLB999/description') {
+      assert.ok(JSON.parse(init.body).plain_text.length > 0);
+      return resp(200, { plain_text: 'ok' });
+    }
+    if (u.startsWith('https://api.tiendanube.com/v1/456/products/sku/')) {
+      return resp(404, { description: 'Product not found' });
+    }
+    if (u.startsWith('https://api.tiendanube.com/v1/456/categories')) {
+      if (metodo === 'POST') return resp(201, { id: 77, name: { pt: 'Capacetes' } });
+      return resp(200, []);
+    }
+    if (u === 'https://api.tiendanube.com/v1/456/products' && metodo === 'POST') {
+      const corpo = JSON.parse(init.body);
+      assert.strictEqual(corpo.published, true);
+      assert.deepStrictEqual(corpo.categories, [77]);
+      return resp(201, { id: 700, canonical_url: 'https://loja-ns.example/produtos/capacete/',
+        variants: [{ id: 701 }] });
+    }
+    if (u === 'https://api.tiendanube.com/v1/456/products/700' && metodo === 'PUT') {
+      return resp(200, { id: 700, canonical_url: 'https://loja-ns.example/produtos/capacete/',
+        variants: [{ id: 701 }] });
+    }
+    if (u === 'https://api.tiendanube.com/v1/456/products/700/variants/701' && metodo === 'PUT') {
+      const corpo = JSON.parse(init.body);
+      assert.strictEqual(corpo.stock, 3);
+      assert.ok(Number(corpo.price) > 0 && corpo.sku);
+      if (modoAtual === 'ns-variante-erro') return resp(422, { description: 'variant invalid' });
+      return resp(200, { id: 701 });
+    }
+    if (u.startsWith('https://api.bling.com.br/Api/v3/produtos?') && u.includes('codigo=')) {
+      return resp(200, { data: [] });
+    }
+    if (u.startsWith('https://api.bling.com.br/Api/v3/categorias/produtos')) {
+      return resp(200, { data: [{ id: 5, descricao: 'Capacetes' }] });
+    }
+    if (u === 'https://api.bling.com.br/Api/v3/produtos' && metodo === 'POST') {
+      const corpo = JSON.parse(init.body);
+      assert.strictEqual(corpo.codigo, 'CAP-1');
+      assert.strictEqual(corpo.situacao, 'A');
+      assert.deepStrictEqual(corpo.categoria, { id: 5 });
+      return resp(201, { data: { id: 900 } });
+    }
+    if (u === 'https://api.bling.com.br/Api/v3/depositos') {
+      return resp(200, { data: [{ id: 1, padrao: true }] });
+    }
+    if (u === 'https://api.bling.com.br/Api/v3/estoques' && metodo === 'POST') {
+      const corpo = JSON.parse(init.body);
+      assert.strictEqual(corpo.quantidade, 3);
+      assert.strictEqual(corpo.produto.id, 900);
+      return resp(201, { data: {} });
+    }
+    if (u === 'https://www.wixapis.com/stores/v3/products-with-inventory' && metodo === 'POST') {
+      const corpo = JSON.parse(init.body);
+      const variante = corpo.product.variantsInfo.variants[0];
+      assert.strictEqual(variante.inventoryItem.quantity, 3);
+      assert.strictEqual(typeof variante.price.actualPrice.amount, 'string');
+      assert.ok(corpo.product.media.itemsInfo.items[0].url.startsWith('https://'));
+      return resp(200, { product: { id: 'wix-1', slug: 'capacete',
+          url: { base: 'https://loja-wix.example', path: '/product-page/capacete' } },
+        inventoryResults: { error: null, results: [] } });
+    }
     if (u.startsWith('https://api.mercadolibre.com/users/123/items/search')) {
       return erro ? resp(401, { message: 'invalid token' }) : resp(200, { results: ['MLB1'] });
     }
@@ -380,6 +488,170 @@ async function main() {
     assert.ok(d.falta.some((f) => f.includes('Autorização OAuth do Bling')));
     assert.ok(d.link_autorizacao.includes('client_id=bling-client-id'));
     console.log('OK Bling: código OAuth troca e guarda; sem autorização diz a falta.');
+  }
+
+  // ---- publicar-produto: sem credencial / Shopee / validação ----
+  const anuncioBase = (extra) => Object.assign({
+    anuncio_id: 10, produto_id: 20, sku: 'CAP-1',
+    titulo: 'Capacete fechado preto tamanho 58',
+    descricao: 'Capacete fechado com viseira cristal.',
+    preco: 199.9, estoque: 3, categoria: 'Capacetes',
+    categoria_canal: 'MLB1234', imagens: ['https://img.example/cap.jpg'],
+    link_origem: 'https://e-motos.net.br/produto/cap-1',
+  }, extra || {});
+  // categoria_canal é por canal, como a Dinka02 monta (ML=MLBxxxx,
+  // Nuvemshop/Bling=nome ou id da categoria, Wix=coleção ou vazio).
+  const anuncioPara = (canal, extra) => anuncioBase(Object.assign({
+    categoria_canal: canal === 'mercadolivre' ? 'MLB1234'
+      : canal === 'wix' ? '' : 'Capacetes',
+  }, extra || {}));
+  const publicar = async (canais, canal, anuncio, channelSiteId) => {
+    const r = await canais.tratar(req('POST', '/api/invoke/channel-sync',
+      { acao: 'publicar-produto', canal, channel_site_id: channelSiteId || null, anuncio }), ENV);
+    const textoResposta = await r.text();
+    semSegredos(textoResposta, 'publicar ' + canal);
+    return { status: r.status, d: JSON.parse(textoResposta) };
+  };
+  {
+    const { canais, rede } = montar(linhasBase());
+    for (const canal of ['mercadolivre', 'nuvemshop', 'bling', 'wix']) {
+      const { status, d } = await publicar(canais, canal, anuncioBase());
+      assert.strictEqual(status, 400, canal);
+      assert.strictEqual(d.ok, false, canal);
+      assert.strictEqual(d.publicado, false, canal);
+      assert.strictEqual(d.estado, 'sem_credencial', canal);
+      assert.ok(d.falta.length >= 1 && d.erro.includes('Falta'), canal + ' diz o que falta');
+      assert.ok(!d.anuncio_id && !d.id_externo, canal + ' não finge id');
+    }
+    const shopee = await publicar(canais, 'shopee', anuncioBase());
+    assert.strictEqual(shopee.status, 400);
+    assert.strictEqual(shopee.d.somente_leitura, true);
+    assert.ok(shopee.d.erro.includes('somente leitura'));
+    assert.strictEqual(rede.chamadas.length, 0, 'sem credencial/Shopee não chama canal nenhum');
+    console.log('OK publicar sem credencial: falta nomeada por canal, Shopee bloqueada, sem fetch.');
+  }
+  {
+    const { canais, rede } = montar(linhasBase());
+    await salvarTodas(canais);
+    const casos = [
+      ['mercadolivre', anuncioBase({ categoria_canal: 'Capacetes' }), 'category_id'],
+      ['mercadolivre', anuncioBase({ titulo: 'x'.repeat(61) }), 'máximo 60'],
+      ['nuvemshop', anuncioBase({ preco: 0 }), 'preco'],
+      ['nuvemshop', anuncioBase({ imagens: [] }), 'imagens'],
+      ['bling', anuncioBase({ sku: '' }), 'sku'],
+      ['wix', anuncioBase({ estoque: 0 }), 'estoque'],
+      ['wix', anuncioBase({ imagens: ['http://img.example/x.jpg'] }), 'https'],
+      ['mercadolivre', anuncioBase({ anuncio_id: null, produto_id: null }), 'idempotência'],
+    ];
+    for (const [canal, anuncio, trecho] of casos) {
+      const antes = rede.chamadas.length;
+      const { status, d } = await publicar(canais, canal, anuncio);
+      assert.strictEqual(status, 422, canal + ' ' + trecho + ' ' + JSON.stringify(d));
+      assert.strictEqual(d.publicado, false);
+      assert.ok(d.falta.some((f) => f.includes(trecho)), canal + ' falta nomeia ' + trecho);
+      assert.strictEqual(rede.chamadas.length, antes, canal + ' inválido não escreve no canal');
+    }
+    // Shopee com credencial continua bloqueada, sem fetch.
+    const antes = rede.chamadas.length;
+    const shopee = await publicar(canais, 'shopee', anuncioBase());
+    assert.strictEqual(shopee.status, 400);
+    assert.strictEqual(rede.chamadas.length, antes, 'Shopee nunca escreve');
+    console.log('OK publicar validação: anúncio inválido barrado por canal, Shopee bloqueada com credencial.');
+  }
+
+  // ---- publicar-produto: sucesso nos 4 canais + idempotência ----
+  {
+    const { canais, banco, rede } = montar(linhasBase());
+    await salvarTodas(canais);
+    const esperado = {
+      mercadolivre: { id: 'MLB999', url: 'https://produto.mercadolivre.com.br/MLB-999-capacete' },
+      nuvemshop: { id: '700', url: 'https://loja-ns.example/produtos/capacete/' },
+      bling: { id: '900', url: null },
+      wix: { id: 'wix-1', url: 'https://loja-wix.example/product-page/capacete' },
+    };
+    for (const canal of Object.keys(esperado)) {
+      const { status, d } = await publicar(canais, canal, anuncioPara(canal));
+      assert.strictEqual(status, 200, canal + ' ' + JSON.stringify(d));
+      assert.strictEqual(d.ok, true, canal);
+      assert.strictEqual(d.publicado, true, canal);
+      assert.strictEqual(d.ja_publicado, false, canal);
+      assert.strictEqual(d.anuncio_id, esperado[canal].id, canal);
+      assert.strictEqual(d.id_externo, esperado[canal].id, canal);
+      assert.strictEqual(d.url, esperado[canal].url, canal);
+      const registro = banco.publicacoes.find((x) => x.canal === canal);
+      assert.ok(registro && registro.estado === 'publicado' &&
+        registro.external_id === esperado[canal].id, canal + ' registro publicado');
+      // Repetir o mesmo envio: mesmo id, nenhuma chamada nova.
+      const antes = rede.chamadas.length;
+      const repetido = await publicar(canais, canal, anuncioPara(canal));
+      assert.strictEqual(repetido.status, 200, canal);
+      assert.strictEqual(repetido.d.ja_publicado, true, canal);
+      assert.strictEqual(repetido.d.anuncio_id, esperado[canal].id, canal);
+      assert.strictEqual(rede.chamadas.length, antes, canal + ' repetido não chama o canal');
+    }
+    console.log('OK publicar: ML/Nuvemshop/Bling/Wix com id/url reais; repetição idempotente sem duplicar.');
+  }
+
+  // ---- publicar-produto: erro do canal nomeado + retomada ----
+  {
+    const modo = { atual: 'erro-publicar' };
+    const { canais, banco } = montar(linhasBase(), modo);
+    await salvarTodas(canais);
+    const falhou = await publicar(canais, 'mercadolivre', anuncioBase());
+    assert.strictEqual(falhou.status, 502);
+    assert.strictEqual(falhou.d.ok, false);
+    assert.strictEqual(falhou.d.publicado, false);
+    assert.ok(falhou.d.erro.includes('Mercado Livre recusou (400)'), falhou.d.erro);
+    assert.ok(falhou.d.erro.includes('Falta atributo BRAND'), 'causa do canal nomeada');
+    let registro = banco.publicacoes.find((x) => x.canal === 'mercadolivre');
+    assert.strictEqual(registro.estado, 'erro');
+    assert.strictEqual(registro.external_id, null);
+    modo.atual = 'ok';
+    const retomou = await publicar(canais, 'mercadolivre', anuncioBase());
+    assert.strictEqual(retomou.status, 200, JSON.stringify(retomou.d));
+    assert.strictEqual(retomou.d.anuncio_id, 'MLB999');
+    registro = banco.publicacoes.find((x) => x.canal === 'mercadolivre');
+    assert.strictEqual(registro.estado, 'publicado');
+    assert.strictEqual(banco.publicacoes.filter((x) => x.canal === 'mercadolivre').length, 1,
+      'um registro só por anúncio/canal');
+    console.log('OK publicar erro ML: causa nomeada, sem fingir sucesso; retomada publica no mesmo registro.');
+  }
+  {
+    // Nuvemshop: produto criado, variante falha -> id guardado;
+    // nova tentativa ATUALIZA o mesmo produto (não cria outro).
+    const modo = { atual: 'ns-variante-erro' };
+    const { canais, banco, rede } = montar(linhasBase(), modo);
+    await salvarTodas(canais);
+    const falhou = await publicar(canais, 'nuvemshop', anuncioPara('nuvemshop'));
+    assert.strictEqual(falhou.status, 502, JSON.stringify(falhou.d));
+    assert.strictEqual(falhou.d.publicado, false);
+    assert.strictEqual(falhou.d.id_externo, '700', 'id criado guardado para retomar');
+    assert.ok(falhou.d.erro.includes('variante'), falhou.d.erro);
+    modo.atual = 'ok';
+    const retomou = await publicar(canais, 'nuvemshop', anuncioPara('nuvemshop'));
+    assert.strictEqual(retomou.status, 200, JSON.stringify(retomou.d));
+    assert.strictEqual(retomou.d.anuncio_id, '700');
+    const criacoes = rede.chamadas.filter((c) =>
+      c.url === 'https://api.tiendanube.com/v1/456/products' && c.metodo === 'POST');
+    assert.strictEqual(criacoes.length, 1, 'retomada não duplicou o produto na Nuvemshop');
+    const registro = banco.publicacoes.find((x) => x.canal === 'nuvemshop');
+    assert.strictEqual(registro.estado, 'publicado');
+    console.log('OK publicar retomada Nuvemshop: erro pós-criação guarda id e atualiza o mesmo produto.');
+  }
+  {
+    // Envio concorrente do mesmo anúncio: 409, sem chamar o canal.
+    const { canais, banco, rede } = montar(linhasBase());
+    await salvarTodas(canais);
+    banco.publicacoes.push({ id: 99, channel_site_id: 1, canal: 'mercadolivre',
+      chave: 'anuncio:555', estado: 'enviando', external_id: null, url: null,
+      erro: null, dados: {}, atualizado_em: new Date().toISOString() });
+    const antes = rede.chamadas.length;
+    const { status, d } = await publicar(canais, 'mercadolivre', anuncioBase({ anuncio_id: 555 }));
+    assert.strictEqual(status, 409, JSON.stringify(d));
+    assert.strictEqual(d.publicado, false);
+    assert.ok(d.erro.includes('em andamento'));
+    assert.strictEqual(rede.chamadas.length, antes, 'concorrente não chama o canal');
+    console.log('OK publicar concorrência: envio em andamento devolve 409 sem duplicar.');
   }
 
   console.log('TODOS OS TESTES DE CANAIS PASSARAM');

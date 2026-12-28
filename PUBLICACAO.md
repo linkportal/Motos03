@@ -58,3 +58,40 @@
   no Worker; sem eles, frete cai na opção reserva e o checkout
   Stripe avisa e mantém o pedido pendente. Mídia nova fica em
   `midia_arquivos` no Neon, fora do backup de dados (binário).
+- **Publicação marketplace real (28/12/2026, `api/canais.cjs`)**:
+  `POST /api/invoke/channel-sync` com
+  `{ acao: 'publicar-produto', canal, channel_site_id, anuncio }`
+  (contrato da Dinka02) cria/atualiza o produto na API oficial de
+  Mercado Livre (`POST /items` + descrição), Nuvemshop
+  (`POST /products` + variante preço/estoque/SKU, categoria por
+  nome), Bling (`POST /produtos` + categoria + estoque no depósito
+  padrão) e Wix (catálogo V3 `products-with-inventory` ou V1),
+  usando a credencial cifrada de `channel_sites`. Shopee é somente
+  leitura: bloqueia antes de qualquer chamada. Sem credencial ou
+  com anúncio inválido, erro nomeado com `falta` e nenhuma escrita;
+  sucesso devolve `anuncio_id`/`id_externo`/`url` reais do canal
+  (Bling: só id, sem URL pública). Idempotência na tabela
+  `publicacoes_canal` (criada pela API): repetir o envio do mesmo
+  anúncio devolve o mesmo id sem duplicar; erro depois de criar
+  guarda o id externo e a nova tentativa atualiza o mesmo produto;
+  Nuvemshop/Bling também reaproveitam por SKU/código já existente.
+  Testes com mock em `test/teste-canais.cjs`. Nenhum canal tem
+  credencial cadastrada ainda (0 de 13 sites em 28/12/2026): falta
+  o Renato recadastrar por canal no assistente da Dinka02 e testar
+  a conexão antes do primeiro envio real aprovado.
+- **0.7.0 (28/12/2026) — login no Neon, fim do Supabase**: usuários
+  e sessões em `usuarios_login`/`sessoes_login` no Neon `motos`
+  (senha só hash PBKDF2-SHA256 com sal, token de sessão só hash
+  SHA-256, bloqueio após 8 tentativas; tabelas bloqueadas na API
+  genérica e fora do backup). Rotas `/api/auth/cadastro|login|sair|
+  trocar-senha|eu|estado|recadastrar-admin`. **Sem senha padrão**:
+  o administrador se recadastra na tela de login (`/auth`, bloco
+  "Recadastrar o administrador", olhinho na senha) definindo nome,
+  e-mail e senha (mínimo 8); em desenvolvimento o acesso direto
+  autoriza, em produção exige token Admin (letra A) ou sessão de
+  admin — e o recadastro adota o `user_id` do contato admin antigo,
+  preservando pedidos/carrinho. Cliente cria conta e já entra
+  logado (sem confirmação por e-mail). Produção ligada = acesso
+  direto some e o Admin exige login de admin/token. Front sem
+  `@supabase/supabase-js` e sem variáveis Supabase no
+  `.env.production`; vitrine/catálogo públicos intactos.

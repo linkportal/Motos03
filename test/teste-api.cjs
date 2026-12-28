@@ -1,4 +1,4 @@
-// Testes do Motos03 0.6.0 (Worker motos03 site+API, padrão nomeNN) (api/core.cjs).
+// Testes do Motos03 0.7.0 (Worker motos03 site+API, padrão nomeNN) (api/core.cjs).
 // - Unitários: sempre rodam, sem banco.
 // - Integração: só com DATABASE_URL no ambiente (projeto Neon motos,
 //   connection string só em memória — nunca impressa nem salva).
@@ -12,7 +12,8 @@
 'use strict';
 const assert = require('assert');
 const { tratar, VERSAO, _teste } = require('../api/core.cjs');
-const { padronizarNome, criptografarCom, descriptografarCom, CATALOGO } = _teste;
+const { padronizarNome, criptografarCom, descriptografarCom, CATALOGO,
+  novaSenhaHash, conferirSenhaHash, validarCadastroLogin, usuarioPublico } = _teste;
 
 const req = (metodo, caminho, corpo, token) => new Request('http://localhost' + caminho, {
   method: metodo,
@@ -21,7 +22,7 @@ const req = (metodo, caminho, corpo, token) => new Request('http://localhost' + 
 });
 
 async function unitarios() {
-  assert.strictEqual(VERSAO, '0.6.0');
+  assert.strictEqual(VERSAO, '0.7.0');
   assert.strictEqual(CATALOGO.length, 6);
   assert.strictEqual(CATALOGO.map((c) => c.letra).join(''), 'ABCDEF');
 
@@ -43,7 +44,7 @@ async function unitarios() {
 
   // Sem DATABASE_URL: configurar responde 503 claro; versao/health ok
   let r = await tratar(req('GET', '/api/versao'), {});
-  assert.deepStrictEqual(await r.json(), { versao: '0.6.0', servico: 'motos03' });
+  assert.deepStrictEqual(await r.json(), { versao: '0.7.0', servico: 'motos03' });
   r = await tratar(req('GET', '/api/configurar'), {});
   assert.strictEqual(r.status, 503);
   assert.ok((await r.json()).erro.includes('DATABASE_URL'));
@@ -125,7 +126,39 @@ async function unitarios() {
   r = await tratar(reqPasse('POST', '/api/invoke/channel-sync', { action: 'history' }, passe), envDev);
   assert.strictEqual(r.status, 503, 'channel-sync history com passe para no banco ausente');
 
-  console.log('OK unitários: versão, catálogo A–F, padronização, criptografia, 503/403, raiz HTML, passe de desenvolvimento nas chamadas Admin.');
+  // Login Neon (0.7.0): hash PBKDF2 com sal, sem senha em claro,
+  // validação de cadastro e perfil público sem segredo.
+  const hash1 = await novaSenhaHash('senha-de-teste-123');
+  const hash2 = await novaSenhaHash('senha-de-teste-123');
+  assert.ok(hash1.startsWith('pbkdf2$100000$'), 'formato do hash');
+  assert.ok(!hash1.includes('senha-de-teste'), 'hash não vaza a senha');
+  assert.notStrictEqual(hash1, hash2, 'sal aleatório: hashes diferentes');
+  assert.strictEqual(await conferirSenhaHash(hash1, 'senha-de-teste-123'), true);
+  assert.strictEqual(await conferirSenhaHash(hash1, 'senha-errada-123'), false);
+  assert.strictEqual(await conferirSenhaHash('lixo', 'senha-de-teste-123'), false);
+  assert.throws(() => validarCadastroLogin({ nome: 'A', email: 'a@b.com', senha: 'curta' }, true),
+    /pelo menos 8/);
+  assert.throws(() => validarCadastroLogin({ nome: 'A', email: 'sem-arroba', senha: '12345678' }, true),
+    /e-mail válido/);
+  assert.deepStrictEqual(
+    validarCadastroLogin({ nome: ' Renato ', email: 'R@Exemplo.COM', senha: '12345678' }, true),
+    { nome: 'Renato', email: 'r@exemplo.com', senha: '12345678' });
+  const publico = usuarioPublico({ id: 'u1', nome: 'R', email: 'r@exemplo.com',
+    perfil: 'admin', senha_hash: 'NUNCA' });
+  assert.strictEqual(publico.perfil, 'admin');
+  assert.ok(!JSON.stringify(publico).includes('NUNCA'), 'perfil público sem hash');
+  // Sem banco: login responde 503 claro; tabelas de login bloqueadas
+  // na API genérica mesmo com passe de desenvolvimento.
+  r = await tratar(req('GET', '/api/auth/estado'), envDev);
+  assert.strictEqual(r.status, 503, 'auth sem banco = 503');
+  r = await tratar(req('POST', '/api/auth/login', { email: 'a@b.com', senha: '12345678' }), envDev);
+  assert.strictEqual(r.status, 503, 'login sem banco = 503');
+  r = await tratar(reqPasse('POST', '/api/dados/usuarios_login', { acao: 'select' }, passe), envDev);
+  assert.strictEqual(r.status, 403, 'usuarios_login bloqueada na API genérica');
+  r = await tratar(reqPasse('POST', '/api/dados/sessoes_login', { acao: 'select' }, passe), envDev);
+  assert.strictEqual(r.status, 403, 'sessoes_login bloqueada na API genérica');
+
+  console.log('OK unitários: versão, catálogo A–F, padronização, criptografia, 503/403, raiz HTML, passe de desenvolvimento, login Neon (hash/validação/bloqueios).');
 }
 
 async function integracao() {

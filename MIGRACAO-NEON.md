@@ -397,3 +397,15 @@ Functions (b2b_price_items, promotions, blog_posts, videos, coupons,
 cart_recovery, fulfillment_processed, import_orders,
 import_order_items, channel_site_code_versions, admin_users,
 midia_arquivos) são criadas pela API se faltarem.
+
+## 28/12/2026 — login no Neon (0.7.0), Supabase encerrado
+
+O restante (`supabase.auth`) foi migrado: `usuarios_login` e
+`sessoes_login` no Neon `motos`, senha PBKDF2-SHA256 com sal, token
+de sessão só como hash, recadastro do administrador autorizado
+(acesso direto em desenvolvimento; token Admin letra A ou sessão de
+admin em produção), sem senha padrão e adotando o `user_id` do
+contato admin antigo. Cliente se cadastra e entra logado. Front sem
+`@supabase/supabase-js` nem variáveis Supabase: nada mais fala com o
+Supabase (a conta antiga pode ser desligada quando o Renato quiser;
+nada foi apagado lá).

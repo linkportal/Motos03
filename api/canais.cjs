@@ -15,8 +15,21 @@
 //                                      Valor nunca volta, nunca é logado.
 //                                      Sem `credencial`, só atualiza site_id.
 //   POST /api/invoke/channel-sync      { acao: 'testar-conexao' |
-//                                      'listar-produtos', canal,
-//                                      channel_site_id?, limite? }
+//                                      'listar-produtos' |
+//                                      'publicar-produto', canal,
+//                                      channel_site_id?, limite?,
+//                                      anuncio? }
+// Publicar (contrato da Dinka02): anuncio { anuncio_id, produto_id,
+// sku, titulo, descricao, preco, estoque, categoria,
+// categoria_canal, imagens[], link_origem } -> cria/atualiza o
+// produto na API oficial do canal (ML/Nuvemshop/Bling/Wix; Shopee
+// somente leitura, bloqueia) e devolve anuncio_id/id_externo/url
+// REAIS do canal. Sem credencial ou com anúncio inválido: erro
+// nomeado com `falta`, nenhuma chamada de escrita, nada fingido.
+// Idempotência: tabela publicacoes_canal, chave por
+// (channel_site_id, anuncio_id) — repetir o envio devolve o mesmo
+// id/url sem criar outro anúncio; erro depois de criar guarda o
+// id externo e a nova tentativa atualiza o mesmo produto.
 // Canais: mercadolivre, nuvemshop, bling, wix, shopee (Shopee só leitura).
 // Todas as rotas exigem Admin (ehAdmin/exigirAdmin vêm do core via deps).
 //
@@ -83,6 +96,110 @@ const APELIDOS_CANAL = {
   bling: 'bling', wix: 'wix', shopee: 'shopee',
 };
 const normalizarCanal = (v) => APELIDOS_CANAL[String(v || '').trim().toLowerCase()] || null;
+
+// ---------------------------------------------------------------------
+// Publicação: regras por canal (espelho da pré-validação da Dinka02,
+// anuncios-marketplace REGRAS_CANAIS — a motos03 revalida porque é
+// quem escreve no canal; anúncio inválido não sai daqui).
+// ---------------------------------------------------------------------
+const REGRAS_PUBLICACAO = {
+  mercadolivre: { tituloMin: 10, tituloMax: 60, estoqueMin: 1, imagensMin: 1, imagensMax: 12 },
+  nuvemshop: { tituloMin: 3, tituloMax: 255, estoqueMin: 1, imagensMin: 1, imagensMax: 20 },
+  bling: { tituloMin: 3, tituloMax: 120, estoqueMin: 0, imagensMin: 0, imagensMax: 20 },
+  wix: { tituloMin: 3, tituloMax: 80, estoqueMin: 1, imagensMin: 1, imagensMax: 15 },
+  shopee: { tituloMin: 3, tituloMax: 120, estoqueMin: 1, imagensMin: 1, imagensMax: 9 },
+};
+
+function normalizarAnuncio(bruto) {
+  const a = objeto(bruto);
+  const imagensBrutas = Array.isArray(a.imagens) ? a.imagens
+    : typeof a.imagens === 'string' ? a.imagens.split(/[\n,]+/) : [];
+  return {
+    anuncio_id: numero(a.anuncio_id) || null,
+    produto_id: numero(a.produto_id) || null,
+    sku: texto(a.sku).trim(),
+    titulo: texto(a.titulo || a.nome || a.title).trim(),
+    descricao: texto(a.descricao || a.description).trim(),
+    preco: a.preco == null || a.preco === '' ? null : numero(a.preco),
+    estoque: a.estoque == null || a.estoque === '' ? null : numero(a.estoque),
+    categoria: texto(a.categoria).trim(),
+    categoria_canal: texto(a.categoria_canal).trim(),
+    imagens: imagensBrutas.map((i) => texto(typeof i === 'string' ? i
+      : objeto(i).url || objeto(i).src).trim()).filter(Boolean),
+    link_origem: texto(a.link_origem).trim(),
+    marca: texto(a.marca).trim(),
+    modelo: texto(a.modelo).trim(),
+    gtin: texto(a.gtin || a.ean).trim(),
+    condicao: texto(a.condicao).trim().toLowerCase() === 'used' ? 'used' : 'new',
+    listing_type_id: texto(a.listing_type_id).trim(),
+    atributos: (Array.isArray(a.atributos) ? a.atributos : [])
+      .map(objeto)
+      .filter((at) => texto(at.id).trim() &&
+        (texto(at.value_name).trim() || texto(at.value_id).trim()))
+      .map((at) => texto(at.value_id).trim()
+        ? { id: texto(at.id).trim(), value_id: texto(at.value_id).trim() }
+        : { id: texto(at.id).trim(), value_name: texto(at.value_name).trim() }),
+    chave_idempotencia: texto(a.chave_idempotencia).trim(),
+  };
+}
+
+// Devolve lista de faltas nomeadas (vazia = pode publicar).
+function validarAnuncioPublicacao(canal, anuncio) {
+  const regra = REGRAS_PUBLICACAO[canal];
+  const nome = CANAIS[canal] ? CANAIS[canal].nome : canal;
+  const falta = [];
+  if (!regra) return ['Canal inválido para publicar: ' + texto(canal)];
+  if (CANAIS[canal].somenteLeitura) {
+    falta.push(nome + ' é somente leitura neste sistema: nunca publica/envia anúncio (só testar-conexao e listar-produtos).');
+    return falta;
+  }
+  if (!anuncio.anuncio_id && !anuncio.produto_id && !anuncio.chave_idempotencia) {
+    falta.push('anuncio.anuncio_id (ou produto_id) do anúncio aprovado: sem ele não há chave de idempotência e repetir o envio duplicaria o anúncio no ' + nome + '.');
+  }
+  if (!anuncio.titulo) falta.push('anuncio.titulo vazio: informe o título do anúncio.');
+  else if (anuncio.titulo.length < regra.tituloMin) {
+    falta.push('anuncio.titulo curto demais para o ' + nome + ': ' + anuncio.titulo.length + ' caracteres, mínimo ' + regra.tituloMin + '.');
+  } else if (anuncio.titulo.length > regra.tituloMax) {
+    falta.push('anuncio.titulo longo demais para o ' + nome + ': ' + anuncio.titulo.length + ' caracteres, máximo ' + regra.tituloMax + '. Encurte o título deste canal.');
+  }
+  if (anuncio.preco == null || !(anuncio.preco > 0)) {
+    falta.push('anuncio.preco precisa ser maior que zero (preço de origem verificado); veio: ' + texto(anuncio.preco) + '.');
+  }
+  if (anuncio.estoque == null) {
+    falta.push('anuncio.estoque desconhecido: informe o estoque real antes de publicar no ' + nome + ' (anunciar sem estoque gera cancelamento).');
+  } else if (!Number.isInteger(anuncio.estoque) || anuncio.estoque < 0) {
+    falta.push('anuncio.estoque precisa ser número inteiro maior ou igual a zero; veio: ' + texto(anuncio.estoque) + '.');
+  } else if (anuncio.estoque < regra.estoqueMin) {
+    falta.push('anuncio.estoque ' + anuncio.estoque + ' abaixo do mínimo do ' + nome + ' (' + regra.estoqueMin + '): reponha antes de publicar.');
+  }
+  if (anuncio.imagens.length < regra.imagensMin) {
+    falta.push('anuncio.imagens: o ' + nome + ' exige pelo menos ' + regra.imagensMin + ' imagem(ns) https do produto e nenhuma veio.');
+  }
+  if (anuncio.imagens.length > regra.imagensMax) {
+    falta.push('anuncio.imagens: ' + anuncio.imagens.length + ' imagens, o ' + nome + ' aceita no máximo ' + regra.imagensMax + ' neste fluxo.');
+  }
+  for (const url of anuncio.imagens) {
+    let valida = false;
+    try { valida = new URL(url).protocol === 'https:'; } catch { /* inválida */ }
+    if (!valida) falta.push('anuncio.imagens com URL inválida (precisa ser https): ' + url);
+  }
+  if (!anuncio.categoria) {
+    falta.push('anuncio.categoria (categoria de origem) vazia: sincronize o catálogo ou informe a categoria.');
+  }
+  if (canal === 'mercadolivre' && !/^MLB\d+$/i.test(anuncio.categoria_canal)) {
+    falta.push('anuncio.categoria_canal precisa ser o category_id do Mercado Livre (ex.: MLBxxxx, categoria final que aceita anúncio); veio: "' + (anuncio.categoria_canal || '(vazia)') + '".');
+  }
+  if (canal === 'bling' && !anuncio.sku) {
+    falta.push('anuncio.sku (código do produto) é obrigatório no Bling: informe o SKU.');
+  }
+  return falta;
+}
+
+function chaveIdempotencia(anuncio) {
+  if (anuncio.chave_idempotencia) return anuncio.chave_idempotencia.slice(0, 200);
+  if (anuncio.anuncio_id) return 'anuncio:' + anuncio.anuncio_id;
+  return 'produto:' + anuncio.produto_id + ':' + (anuncio.sku || anuncio.titulo).slice(0, 120);
+}
 
 const erroCanais = (status, msg) => Object.assign(new Error(msg), { status });
 const texto = (v) => (v == null ? '' : String(v));
@@ -251,6 +368,12 @@ function criarCanais(deps) {
       'alter table channel_sites add column if not exists site_url text',
       "update channel_sites set site_id = dados->>'site_id' where site_id is null and dados ? 'site_id'",
       "update channel_sites set site_url = dados->>'site_url' where site_url is null and dados ? 'site_url'",
+      // Idempotência da publicação: 1 linha por (canal, anúncio).
+      // estado enviando|publicado|erro; external_id guardado mesmo
+      // em erro pós-criação para a nova tentativa atualizar o
+      // mesmo produto em vez de duplicar no canal.
+      'create table if not exists publicacoes_canal (id bigint generated by default as identity primary key, channel_site_id bigint not null, canal text not null, chave text not null, estado text not null default \'enviando\', external_id text, url text, erro text, dados jsonb not null default \'{}\'::jsonb, criado_em timestamptz not null default now(), atualizado_em timestamptz not null default now())',
+      'create unique index if not exists publicacoes_canal_chave_idx on publicacoes_canal (channel_site_id, chave)',
     ];
     for (const q of ddl) await sql(q, []);
     colunasProntasPorSql.add(sql);
@@ -522,32 +645,42 @@ function criarCanais(deps) {
     media: (p.media || []).filter(Boolean),
   });
 
-  async function mlChamar(ctx, caminho) {
-    const res = await chamar('https://api.mercadolibre.com' + caminho, {
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + ctx.dados.token },
-    }, ctx.segredos);
+  async function mlChamar(ctx, caminho, init) {
+    const res = await chamar('https://api.mercadolibre.com' + caminho, Object.assign({}, init || {}, {
+      headers: Object.assign({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + ctx.dados.token },
+        (init && init.headers) || {}),
+    }), ctx.segredos);
     const { texto: corpo, dados: json } = await lerJson(res);
     if (!res.ok) {
       if (res.status === 401) throw erroCanais(502, 'O Mercado Livre recusou o Access Token (401). Gere um novo token no Mercado Livre Developers e cole por inteiro.');
-      if (res.status === 404) throw erroCanais(502, 'O Mercado Livre não encontrou esse vendedor (404). Confira o Seller ID (site_id do canal).');
-      throw erroCanais(502, 'Mercado Livre ' + res.status + ': ' + redigir(corpo, ctx.segredos));
+      if (res.status === 404 && caminho.startsWith('/users/')) throw erroCanais(502, 'O Mercado Livre não encontrou esse vendedor (404). Confira o Seller ID (site_id do canal).');
+      const causas = (Array.isArray(objeto(json).cause) ? objeto(json).cause : [])
+        .map((c) => texto(objeto(c).message || objeto(c).code)).filter(Boolean);
+      const detalhe = texto(objeto(json).message || objeto(json).error || corpo).slice(0, 300);
+      throw Object.assign(erroCanais(502, 'Mercado Livre recusou (' + res.status + '): ' +
+        redigir(detalhe + (causas.length ? ' — ' + causas.join('; ') : ''), ctx.segredos)),
+        { canalStatus: res.status });
     }
     return json;
   }
 
-  async function nsChamar(ctx, caminho) {
-    const res = await chamar('https://api.tiendanube.com/v1/' + ctx.dados.siteId + caminho, {
-      headers: {
-        'Content-Type': 'application/json',
-        Authentication: 'bearer ' + ctx.dados.token,
-        'User-Agent': 'Motos03 Integracao (contato@e-motos.net.br)',
-      },
-    }, ctx.segredos);
+  async function nsChamar(ctx, caminho, init) {
+    const res = await chamar('https://api.tiendanube.com/v1/' + ctx.dados.siteId + caminho,
+      Object.assign({}, init || {}, {
+        headers: Object.assign({
+          'Content-Type': 'application/json',
+          Authentication: 'bearer ' + ctx.dados.token,
+          'User-Agent': 'Motos03 Integracao (contato@e-motos.net.br)',
+        }, (init && init.headers) || {}),
+      }), ctx.segredos);
     const { texto: corpo, dados: json } = await lerJson(res);
     if (!res.ok) {
-      if (res.status === 401) throw erroCanais(502, 'A Nuvemshop recusou o Access Token (401). Confira se o token foi copiado por inteiro e se ele pertence a essa loja.');
-      if (res.status === 404) throw erroCanais(502, 'A Nuvemshop não encontrou essa loja (404). Confira o ID da loja (site_id do canal).');
-      throw erroCanais(502, 'Nuvemshop ' + res.status + ': ' + redigir(corpo, ctx.segredos));
+      if (res.status === 401) throw erroCanais(502, 'A Nuvemshop recusou o Access Token (401). Confira se o token foi copiado por inteiro e se ele pertence a essa loja (escopo de escrita em produtos).');
+      if (res.status === 404 && caminho === '/store') throw erroCanais(502, 'A Nuvemshop não encontrou essa loja (404). Confira o ID da loja (site_id do canal).');
+      const detalhe = texto(objeto(json).description || objeto(json).message ||
+        objeto(json).error || corpo).slice(0, 300);
+      throw Object.assign(erroCanais(502, 'Nuvemshop recusou (' + res.status + '): ' +
+        redigir(detalhe, ctx.segredos)), { canalStatus: res.status });
     }
     return json;
   }
@@ -573,11 +706,13 @@ function criarCanais(deps) {
       [cifrado, Number(ctx.linha.id)]);
     return renovado;
   }
-  async function blingChamar(ctx, caminho) {
+  async function blingChamar(ctx, caminho, init) {
     const executar = async (token) => {
-      const res = await chamar('https://api.bling.com.br/Api/v3' + caminho, {
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json' },
-      }, ctx.segredos);
+      const res = await chamar('https://api.bling.com.br/Api/v3' + caminho,
+        Object.assign({}, init || {}, {
+          headers: Object.assign({ Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json' },
+            (init && init.headers) || {}),
+        }), ctx.segredos);
       const lido = await lerJson(res);
       return { res, corpo: lido.texto, json: lido.dados };
     };
@@ -590,9 +725,10 @@ function criarCanais(deps) {
     if (!r.res.ok) {
       const err = objeto(objeto(r.json).error);
       const detalhe = texto(err.message || err.description || objeto(r.json).message || r.corpo).slice(0, 300);
-      throw erroCanais(502, r.res.status === 401
+      throw Object.assign(erroCanais(502, r.res.status === 401
         ? 'O Bling recusou o acesso (401). Reconecte o canal Bling para gerar um novo acesso. Detalhe: ' + redigir(detalhe, ctx.segredos)
-        : 'Bling ' + r.res.status + ': ' + redigir(detalhe, ctx.segredos));
+        : 'Bling recusou (' + r.res.status + '): ' + redigir(detalhe, ctx.segredos)),
+        { canalStatus: r.res.status });
     }
     return objeto(r.json);
   }
@@ -614,7 +750,7 @@ function criarCanais(deps) {
     }), ctx.segredos);
     const { texto: corpo, dados: json } = await lerJson(res);
     if (!res.ok) throw Object.assign(erroCanais(502, wixErro(res.status, corpo, ctx.segredos)),
-      { wixStatus: res.status, wixCorpo: corpo });
+      { wixStatus: res.status, canalStatus: res.status, wixCorpo: corpo });
     return objeto(json);
   }
   // Catálogo V1 x V3 (legado wix-products/sales-channels): descobre a
@@ -671,6 +807,428 @@ function criarCanais(deps) {
     }
     return objeto(corpo.response);
   }
+
+  // -------------------------------------------------------------------
+  // Publicação real por canal (publicar-produto). Cada publicar()
+  // recebe o anúncio já validado e o id externo de uma tentativa
+  // anterior (ou null): com id, ATUALIZA o mesmo produto (retomada
+  // idempotente); sem id, cria. Devolve { externalId, url, avisos }
+  // com id/url devolvidos pelo canal — nunca inventados. Erro depois
+  // de criar carrega e.externalId/e.url para o registro guardar.
+  // -------------------------------------------------------------------
+  const comExterno = (e, externalId, url) => Object.assign(e,
+    { externalId: externalId || e.externalId || null, url: url || e.url || null });
+
+  async function mlPublicar(ctx, anuncio, externalId) {
+    const avisos = [];
+    const atributos = anuncio.atributos.slice();
+    const temAtributo = (id) => atributos.some((a) => a.id === id);
+    if (anuncio.marca && !temAtributo('BRAND')) atributos.push({ id: 'BRAND', value_name: anuncio.marca });
+    if (anuncio.modelo && !temAtributo('MODEL')) atributos.push({ id: 'MODEL', value_name: anuncio.modelo });
+    if (anuncio.gtin && !temAtributo('GTIN')) atributos.push({ id: 'GTIN', value_name: anuncio.gtin });
+    if (anuncio.sku && !temAtributo('SELLER_SKU')) atributos.push({ id: 'SELLER_SKU', value_name: anuncio.sku });
+    const pictures = anuncio.imagens.map((source) => ({ source }));
+    let item;
+    if (externalId) {
+      item = objeto(await mlChamar(ctx, '/items/' + encodeURIComponent(externalId), {
+        method: 'PUT',
+        body: JSON.stringify({ title: anuncio.titulo, price: anuncio.preco,
+          available_quantity: anuncio.estoque, pictures,
+          ...(anuncio.sku ? { seller_custom_field: anuncio.sku } : {}) }),
+      }));
+    } else {
+      item = objeto(await mlChamar(ctx, '/items', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: anuncio.titulo,
+          category_id: anuncio.categoria_canal.toUpperCase(),
+          price: anuncio.preco,
+          currency_id: 'BRL',
+          available_quantity: anuncio.estoque,
+          buying_mode: 'buy_it_now',
+          condition: anuncio.condicao,
+          listing_type_id: anuncio.listing_type_id || 'gold_special',
+          pictures,
+          ...(anuncio.sku ? { seller_custom_field: anuncio.sku } : {}),
+          ...(atributos.length ? { attributes: atributos } : {}),
+        }),
+      }));
+    }
+    const id = texto(item.id || externalId);
+    if (!id) throw erroCanais(502, 'O Mercado Livre respondeu sem id do anúncio: não marco como publicado sem prova.');
+    const url = texto(item.permalink) || null;
+    if (item.status && texto(item.status) !== 'active') {
+      avisos.push('Anúncio criado no Mercado Livre com estado "' + texto(item.status) +
+        '" (não ativo): confira no painel do Mercado Livre (revisão/pausa).');
+    }
+    if (anuncio.descricao) {
+      try {
+        await mlChamar(ctx, '/items/' + encodeURIComponent(id) + '/description', {
+          method: externalId ? 'PUT' : 'POST',
+          body: JSON.stringify({ plain_text: anuncio.descricao }),
+        });
+      } catch (e) {
+        avisos.push('Anúncio publicado, mas a descrição não foi aceita pelo Mercado Livre: ' +
+          redigir(e.message, ctx.segredos));
+      }
+    }
+    return { externalId: id, url, avisos };
+  }
+
+  // Categoria Nuvemshop por nome (legado): acha ou cria; falha vira
+  // aviso e o produto segue sem categoria (não derruba a publicação).
+  async function nsCategoriaId(ctx, anuncio, avisos) {
+    if (/^\d+$/.test(anuncio.categoria_canal)) return Number(anuncio.categoria_canal);
+    const nome = anuncio.categoria_canal || anuncio.categoria;
+    if (!nome) return null;
+    try {
+      const lista = await nsChamar(ctx, '/categories?per_page=200&page=1');
+      const achada = (Array.isArray(lista) ? lista : []).map(objeto)
+        .find((c) => nsLocalizado(c.name).trim().toLowerCase() === nome.trim().toLowerCase());
+      if (achada) return numero(achada.id) || null;
+      const criada = objeto(await nsChamar(ctx, '/categories', {
+        method: 'POST', body: JSON.stringify({ name: { pt: nome } }),
+      }));
+      return numero(criada.id) || null;
+    } catch (e) {
+      avisos.push('Categoria "' + nome + '" não foi garantida na Nuvemshop (' +
+        redigir(e.message, ctx.segredos) + '); produto publicado sem categoria da loja.');
+      return null;
+    }
+  }
+
+  async function nsPublicar(ctx, anuncio, externalId) {
+    const avisos = [];
+    // Idempotência também pelo SKU: se a loja já tem produto com
+    // esse SKU (ex.: tentativa anterior cuja resposta se perdeu),
+    // atualiza ele em vez de duplicar. 404 = ainda não existe.
+    let id = externalId || '';
+    if (!id && anuncio.sku) {
+      try {
+        const achado = objeto(await nsChamar(ctx,
+          '/products/sku/' + encodeURIComponent(anuncio.sku)));
+        if (achado.id) {
+          id = texto(achado.id);
+          avisos.push('Já existia produto com SKU "' + anuncio.sku +
+            '" na Nuvemshop (id ' + id + '): atualizado em vez de duplicar.');
+        }
+      } catch (e) {
+        if (e.canalStatus !== 404) throw e;
+      }
+    }
+    const categoriaId = await nsCategoriaId(ctx, anuncio, avisos);
+    const corpoProduto = {
+      name: { pt: anuncio.titulo },
+      description: { pt: anuncio.descricao },
+      published: true,
+      ...(anuncio.imagens.length
+        ? { images: anuncio.imagens.slice(0, 9).map((src) => ({ src })) } : {}),
+      ...(categoriaId ? { categories: [categoriaId] } : {}),
+    };
+    let produto;
+    const enviarProduto = async (corpo) => objeto(await nsChamar(ctx,
+      id ? '/products/' + encodeURIComponent(id) : '/products',
+      { method: id ? 'PUT' : 'POST', body: JSON.stringify(corpo) }));
+    try {
+      produto = await enviarProduto(corpoProduto);
+    } catch (e) {
+      // Legado: algumas lojas recusam imagem no cadastro (422).
+      if (e.canalStatus === 422 && corpoProduto.images && /image|imagem/i.test(e.message)) {
+        const semImagens = Object.assign({}, corpoProduto);
+        delete semImagens.images;
+        produto = await enviarProduto(semImagens);
+        avisos.push('A Nuvemshop recusou as imagens no cadastro (422): produto publicado SEM foto; adicione as fotos no painel da loja.');
+      } else throw comExterno(e, id || null, null);
+    }
+    id = texto(produto.id || id);
+    if (!id) throw erroCanais(502, 'A Nuvemshop respondeu sem id do produto: não marco como publicado sem prova.');
+    const url = texto(produto.canonical_url) || null;
+    // Preço/estoque/SKU moram na variante (API oficial): sem essa
+    // etapa o produto ficaria com preço/estoque errados, então
+    // falha aqui é erro nomeado com o id guardado para retomar.
+    try {
+      const variante = {
+        price: anuncio.preco.toFixed(2),
+        stock: anuncio.estoque,
+        stock_management: true,
+        ...(anuncio.sku ? { sku: anuncio.sku } : {}),
+      };
+      const variantes = Array.isArray(produto.variants) ? produto.variants.map(objeto) : [];
+      let varianteId = variantes.length ? texto(variantes[0].id) : '';
+      if (!varianteId) {
+        const lista = await nsChamar(ctx, '/products/' + encodeURIComponent(id) + '/variants?per_page=200');
+        const primeira = (Array.isArray(lista) ? lista : []).map(objeto)[0];
+        varianteId = primeira ? texto(primeira.id) : '';
+      }
+      if (varianteId) {
+        await nsChamar(ctx, '/products/' + encodeURIComponent(id) +
+          '/variants/' + encodeURIComponent(varianteId),
+          { method: 'PUT', body: JSON.stringify(variante) });
+      } else {
+        await nsChamar(ctx, '/products/' + encodeURIComponent(id) + '/variants',
+          { method: 'POST', body: JSON.stringify(Object.assign({ values: [{ pt: 'Padrão' }] }, variante)) });
+      }
+    } catch (e) {
+      throw comExterno(erroCanais(502, 'Produto criado na Nuvemshop (id ' + id +
+        '), mas preço/estoque/SKU da variante não foram gravados: ' +
+        redigir(e.message, ctx.segredos) +
+        ' Envie de novo: a nova tentativa atualiza o mesmo produto.'), id, url);
+    }
+    return { externalId: id, url, avisos };
+  }
+
+  async function blingCategoriaId(ctx, anuncio, avisos) {
+    const nome = anuncio.categoria_canal || anuncio.categoria;
+    if (!nome) return null;
+    if (/^\d+$/.test(nome)) return Number(nome);
+    try {
+      const r = await blingChamar(ctx, '/categorias/produtos?pagina=1&limite=100');
+      const achada = (Array.isArray(r.data) ? r.data : []).map(objeto)
+        .find((c) => texto(c.descricao || c.nome).trim().toLowerCase() === nome.trim().toLowerCase());
+      if (achada) return numero(achada.id) || null;
+      const criada = await blingChamar(ctx, '/categorias/produtos', {
+        method: 'POST', body: JSON.stringify({ descricao: nome.slice(0, 120) }),
+      });
+      return numero(objeto(criada.data).id) || null;
+    } catch (e) {
+      avisos.push('Categoria "' + nome + '" não foi garantida no Bling (' +
+        redigir(e.message, ctx.segredos) + '); produto publicado sem categoria.');
+      return null;
+    }
+  }
+
+  async function blingPublicar(ctx, anuncio, externalId) {
+    const avisos = [];
+    let id = externalId || '';
+    // Idempotência também pelo código/SKU (filtro oficial ?codigo=).
+    if (!id && anuncio.sku) {
+      const r = await blingChamar(ctx,
+        '/produtos?pagina=1&limite=100&codigo=' + encodeURIComponent(anuncio.sku));
+      const achado = (Array.isArray(r.data) ? r.data : []).map(objeto)
+        .find((p) => texto(p.codigo).trim() === anuncio.sku);
+      if (achado && achado.id) {
+        id = texto(achado.id);
+        avisos.push('Já existia produto com código "' + anuncio.sku +
+          '" no Bling (id ' + id + '): atualizado em vez de duplicar.');
+      }
+    }
+    const categoriaId = await blingCategoriaId(ctx, anuncio, avisos);
+    const corpo = {
+      nome: anuncio.titulo.slice(0, 120),
+      codigo: anuncio.sku,
+      tipo: 'P',
+      situacao: 'A',
+      formato: 'S',
+      unidade: 'UN',
+      preco: anuncio.preco,
+      ...(anuncio.descricao
+        ? { descricaoCurta: anuncio.descricao.slice(0, 200),
+            descricaoComplementar: anuncio.descricao } : {}),
+      ...(categoriaId ? { categoria: { id: categoriaId } } : {}),
+      ...(anuncio.imagens.length ? { imagem: [{ link: anuncio.imagens[0] }] } : {}),
+    };
+    if (id) {
+      await blingChamar(ctx, '/produtos/' + encodeURIComponent(id),
+        { method: 'PUT', body: JSON.stringify(corpo) })
+        .catch((e) => { throw comExterno(e, id, null); });
+    } else {
+      const criado = await blingChamar(ctx, '/produtos',
+        { method: 'POST', body: JSON.stringify(corpo) });
+      id = texto(objeto(criado.data).id);
+      if (!id) throw erroCanais(502, 'O Bling respondeu sem id do produto: não marco como publicado sem prova.');
+    }
+    // Estoque é recurso separado no Bling (depósito padrão, legado).
+    try {
+      const dep = await blingChamar(ctx, '/depositos');
+      const lista = Array.isArray(dep.data) ? dep.data.map(objeto) : [];
+      const deposito = lista.find((d) => d.padrao === true) || lista[0];
+      if (!deposito || !deposito.id) {
+        throw erroCanais(502, 'O Bling não devolveu depósito para gravar o estoque; cadastre um depósito padrão no Bling.');
+      }
+      await blingChamar(ctx, '/estoques', {
+        method: 'POST',
+        body: JSON.stringify({ produto: { id: Number(id) }, operacao: 'B',
+          quantidade: anuncio.estoque, deposito: { id: deposito.id } }),
+      });
+    } catch (e) {
+      throw comExterno(erroCanais(502, 'Produto gravado no Bling (id ' + id +
+        '), mas o estoque não foi acertado: ' + redigir(e.message, ctx.segredos) +
+        ' Envie de novo: a nova tentativa atualiza o mesmo produto.'), id, null);
+    }
+    if (anuncio.imagens.length > 1) {
+      avisos.push('No Bling foi enviada só a primeira imagem (formato do cadastro); as demais ficam no anúncio de origem.');
+    }
+    // Bling é ERP: não há URL pública do produto, só o id.
+    return { externalId: id, url: null, avisos };
+  }
+
+  async function wixVersao(ctx) {
+    try {
+      const v = await wixChamar(ctx, '/stores/v3/provision/version', { method: 'GET' });
+      const t = JSON.stringify(v).toUpperCase();
+      if (t.includes('CATALOG_V1') || t.includes('"V1"')) return 'v1';
+      return 'v3';
+    } catch (e) {
+      if (e.wixStatus === 401 || e.wixStatus === 403) throw e;
+      return 'v3';
+    }
+  }
+  function wixUrlDoProduto(ctx, produto) {
+    const bruto = produto.url || produto.productPageUrl;
+    if (typeof bruto === 'string' && bruto) {
+      if (/^https:\/\//i.test(bruto)) return bruto;
+      const base = texto(ctx.linha && ctx.linha.site_url).replace(/\/+$/, '');
+      return base ? base + (bruto.startsWith('/') ? bruto : '/' + bruto) : null;
+    }
+    const o = objeto(bruto);
+    if (o.base && o.path) return texto(o.base).replace(/\/+$/, '') + texto(o.path);
+    const slug = texto(produto.slug);
+    const base = texto(ctx.linha && ctx.linha.site_url).replace(/\/+$/, '');
+    return slug && base ? base + '/product-page/' + slug : null;
+  }
+
+  async function wixPublicar(ctx, anuncio, externalId) {
+    const avisos = [];
+    let versao = await wixVersao(ctx);
+    const tentar = async (v) => {
+      if (v === 'v3') {
+        const variante = {
+          price: { actualPrice: { amount: anuncio.preco.toFixed(2) } },
+          physicalProperties: {},
+          visible: true,
+          ...(anuncio.sku ? { sku: anuncio.sku } : {}),
+        };
+        const produto = {
+          name: anuncio.titulo,
+          productType: 'PHYSICAL',
+          physicalProperties: {},
+          visible: true,
+          ...(anuncio.descricao ? { plainDescription: anuncio.descricao } : {}),
+          ...(anuncio.imagens.length ? { media: { itemsInfo: {
+            items: anuncio.imagens.map((url) => ({ url, altText: anuncio.titulo })) } } } : {}),
+          variantsInfo: { variants: [variante] },
+        };
+        if (!externalId) {
+          // Com estoque: endpoint oficial com inventário, quantity
+          // na variante; erro de inventário na resposta = erro
+          // nomeado com id guardado (não finge estoque gravado).
+          variante.inventoryItem = { quantity: anuncio.estoque };
+          const r = await wixChamar(ctx, '/stores/v3/products-with-inventory', {
+            method: 'POST',
+            body: JSON.stringify({ product: produto, fields: ['MEDIA_ITEMS_INFO', 'URL'] }),
+          });
+          const criado = objeto(r.product);
+          const id = texto(criado.id);
+          if (!id) throw erroCanais(502, 'O Wix respondeu sem id do produto: não marco como publicado sem prova.');
+          const erroInventario = objeto(r.inventoryResults).error;
+          if (erroInventario) {
+            throw comExterno(erroCanais(502, 'Produto criado no Wix (id ' + id +
+              '), mas o estoque não foi gravado: ' +
+              redigir(texto(objeto(erroInventario).message || JSON.stringify(erroInventario)).slice(0, 300), ctx.segredos) +
+              ' Envie de novo: a nova tentativa atualiza o mesmo produto.'),
+              id, wixUrlDoProduto(ctx, criado));
+          }
+          return { externalId: id, url: wixUrlDoProduto(ctx, criado) };
+        }
+        // Atualização V3 exige revision atual (GET antes do PATCH).
+        const atual = objeto((await wixChamar(ctx,
+          '/stores/v3/products/' + encodeURIComponent(externalId) + '?fields=URL',
+          { method: 'GET' })).product);
+        const variantesAtuais = Array.isArray(objeto(atual.variantsInfo).variants)
+          ? objeto(atual.variantsInfo).variants.map(objeto) : [];
+        if (variantesAtuais.length > 1) {
+          // variantsInfo no PATCH substitui o conjunto inteiro:
+          // preserva as demais variantes como estão e mexe só na 1ª.
+          avisos.push('Produto no Wix tem ' + variantesAtuais.length +
+            ' variantes: atualizei nome/descrição/fotos e a primeira variante (preço/SKU); as demais foram preservadas como estavam.');
+          produto.variantsInfo = { variants: variantesAtuais.map((v, i) => i === 0
+            ? Object.assign({}, v, variante, { id: v.id })
+            : v) };
+        } else if (variantesAtuais[0] && variantesAtuais[0].id) {
+          variante.id = variantesAtuais[0].id;
+        }
+        const r = await wixChamar(ctx, '/stores/v3/products/' + encodeURIComponent(externalId), {
+          method: 'PATCH',
+          body: JSON.stringify({ product: Object.assign({}, produto,
+            { id: externalId, revision: atual.revision }), fields: ['URL'] }),
+        }).catch((e) => { throw comExterno(e, externalId, wixUrlDoProduto(ctx, atual)); });
+        const atualizado = objeto(r.product);
+        // Estoque V3 é item de inventário separado da variante.
+        try {
+          const q = await wixChamar(ctx, '/stores/v3/inventory-items/query', {
+            method: 'POST',
+            body: JSON.stringify({ query: { filter: { productId: { $in: [externalId] } } } }),
+          });
+          const itens = Array.isArray(q.inventoryItems) ? q.inventoryItems.map(objeto) : [];
+          const item = itens.find((i) => !variante.id || texto(i.variantId) === texto(variante.id)) || itens[0];
+          if (!item || !item.id) throw erroCanais(502, 'item de inventário do produto não encontrado no Wix');
+          await wixChamar(ctx, '/stores/v3/inventory-items/' + encodeURIComponent(item.id), {
+            method: 'PATCH',
+            body: JSON.stringify({ inventoryItem: { id: item.id, revision: item.revision,
+              quantity: anuncio.estoque, trackQuantity: true } }),
+          });
+        } catch (e) {
+          throw comExterno(erroCanais(502, 'Produto atualizado no Wix (id ' + externalId +
+            '), mas o estoque não foi acertado: ' + redigir(e.message, ctx.segredos) +
+            ' Envie de novo: a nova tentativa atualiza o mesmo produto.'),
+            externalId, wixUrlDoProduto(ctx, atualizado) || wixUrlDoProduto(ctx, atual));
+        }
+        return { externalId, url: wixUrlDoProduto(ctx, atualizado) || wixUrlDoProduto(ctx, atual) };
+      }
+      // Catálogo V1 (legado): preço no produto, descrição em texto,
+      // mídia é endpoint separado — sem foto aqui, com aviso.
+      const produtoV1 = {
+        name: anuncio.titulo,
+        productType: 'physical',
+        visible: true,
+        priceData: { price: anuncio.preco, currency: 'BRL' },
+        ...(anuncio.descricao ? { description: anuncio.descricao } : {}),
+        ...(anuncio.sku ? { sku: anuncio.sku } : {}),
+        stock: { trackInventory: true, quantity: anuncio.estoque, inStock: anuncio.estoque > 0 },
+      };
+      const enviarV1 = (corpo) => wixChamar(ctx,
+        externalId ? '/stores/v1/products/' + encodeURIComponent(externalId) : '/stores/v1/products',
+        { method: externalId ? 'PUT' : 'POST', body: JSON.stringify({ product: corpo }) });
+      let r;
+      try {
+        r = await enviarV1(produtoV1);
+      } catch (e) {
+        if (e.wixStatus !== 400 && e.wixStatus !== 422) throw comExterno(e, externalId, null);
+        const semEstoque = Object.assign({}, produtoV1);
+        delete semEstoque.stock;
+        r = await enviarV1(semEstoque).catch((e2) => { throw comExterno(e2, externalId, null); });
+        avisos.push('O Wix (catálogo V1) recusou o estoque no cadastro: produto publicado sem quantidade controlada; confira o estoque no painel do site.');
+      }
+      const salvo = objeto(r.product);
+      const id = texto(salvo.id || externalId);
+      if (!id) throw erroCanais(502, 'O Wix respondeu sem id do produto: não marco como publicado sem prova.');
+      if (anuncio.imagens.length) {
+        avisos.push('Site Wix em catálogo V1: as imagens não foram enviadas (mídia V1 é endpoint separado); produto publicado sem foto, adicione no painel do site.');
+      }
+      return { externalId: id, url: wixUrlDoProduto(ctx, salvo) };
+    };
+    try {
+      const r = await tentar(versao);
+      return { externalId: r.externalId, url: r.url, avisos };
+    } catch (e) {
+      // Versão de catálogo errada (428/CATALOG_V1): troca uma vez,
+      // como na leitura — mas só se nada foi criado ainda.
+      if (!e.externalId && (e.wixStatus === 428 || /CATALOG_V1/i.test(e.wixCorpo || ''))) {
+        versao = versao === 'v1' ? 'v3' : 'v1';
+        const r = await tentar(versao);
+        return { externalId: r.externalId, url: r.url, avisos };
+      }
+      throw e;
+    }
+  }
+
+  const PUBLICADORES = {
+    mercadolivre: mlPublicar,
+    nuvemshop: nsPublicar,
+    bling: blingPublicar,
+    wix: wixPublicar,
+    // shopee: sem publicador de propósito (somente leitura).
+  };
 
   const ADAPTADORES = {
     mercadolivre: {
@@ -785,6 +1343,9 @@ function criarCanais(deps) {
     },
     shopee: {
       // Somente leitura: nenhum método de escrita existe aqui.
+      async publicar() {
+        throw erroCanais(400, 'Shopee é somente leitura neste sistema: publicação/envio na Shopee não é feito aqui.');
+      },
       async testar(ctx) {
         const loja = await shopeeChamar(ctx, '/api/v2/shop/get_shop_info');
         return { shop_id: texto(loja.shop_id || ctx.dados.shopId),
@@ -820,6 +1381,76 @@ function criarCanais(deps) {
     },
   };
 
+  // ---- registro de idempotência (publicacoes_canal) ----
+  async function buscarPublicacao(channelSiteId, chave) {
+    await garantirColunas();
+    const rows = await sql(
+      'select id, channel_site_id, canal, chave, estado, external_id, url, erro, dados, atualizado_em ' +
+      'from publicacoes_canal where channel_site_id = $1 and chave = $2',
+      [channelSiteId, chave]);
+    return rows[0] || null;
+  }
+  // Reivindica o envio: devolve { registro, jaPublicado } ou lança
+  // 409 se outro envio do mesmo anúncio está em andamento (repetir
+  // agora duplicaria no canal). Erro anterior retoma do id externo.
+  async function reivindicarPublicacao(linha, canal, anuncio) {
+    const chave = chaveIdempotencia(anuncio);
+    const channelSiteId = Number(linha.id);
+    let registro = await buscarPublicacao(channelSiteId, chave);
+    if (!registro) {
+      const inserido = await sql(
+        'insert into publicacoes_canal (channel_site_id, canal, chave, estado, dados) ' +
+        "values ($1, $2, $3, 'enviando', $4::jsonb) " +
+        'on conflict (channel_site_id, chave) do nothing returning id',
+        [channelSiteId, canal, chave, JSON.stringify({
+          anuncio_id: anuncio.anuncio_id, produto_id: anuncio.produto_id,
+          sku: anuncio.sku, titulo: anuncio.titulo })]);
+      if (inserido.length) {
+        return { registro: { id: Number(inserido[0].id), estado: 'enviando',
+          external_id: null, url: null }, jaPublicado: false };
+      }
+      registro = await buscarPublicacao(channelSiteId, chave); // corrida
+      if (!registro) throw erroCanais(409, 'Envio deste anúncio já está em andamento no canal ' +
+        CANAIS[canal].nome + '; aguarde e tente de novo (não duplique).');
+    }
+    if (registro.estado === 'publicado' && registro.external_id) {
+      return { registro, jaPublicado: true };
+    }
+    if (registro.estado === 'enviando') {
+      const idadeMs = Date.now() - new Date(registro.atualizado_em || 0).getTime();
+      if (idadeMs < 10 * 60 * 1000) {
+        throw erroCanais(409, 'Envio deste anúncio já está em andamento no canal ' +
+          CANAIS[canal].nome + ' (começou há menos de 10 minutos); aguarde e tente de novo — ' +
+          'repetir agora poderia duplicar o anúncio.');
+      }
+      // Envio anterior morreu no meio (timeout/queda): retoma. Se já
+      // havia id externo, atualiza o mesmo produto; sem id, os
+      // canais com busca por SKU (Nuvemshop/Bling) reaproveitam.
+    }
+    const retomado = await sql(
+      "update publicacoes_canal set estado = 'enviando', erro = null, atualizado_em = now() " +
+      'where id = $1 and estado = $2 returning id',
+      [Number(registro.id), registro.estado]);
+    if (!retomado.length) {
+      throw erroCanais(409, 'Envio deste anúncio já está em andamento no canal ' +
+        CANAIS[canal].nome + '; aguarde e tente de novo (não duplique).');
+    }
+    return { registro, jaPublicado: false };
+  }
+  async function concluirPublicacao(registroId, externalId, url) {
+    await sql(
+      "update publicacoes_canal set estado = 'publicado', external_id = $1, url = $2, " +
+      'erro = null, atualizado_em = now() where id = $3',
+      [externalId, url || null, registroId]).catch(() => []);
+  }
+  async function falharPublicacao(registroId, externalId, url, erroMsg) {
+    await sql(
+      "update publicacoes_canal set estado = 'erro', " +
+      'external_id = coalesce($1, external_id), url = coalesce($2, url), ' +
+      'erro = $3, atualizado_em = now() where id = $4',
+      [externalId || null, url || null, erroMsg, registroId]).catch(() => []);
+  }
+
   // ---- POST /api/invoke/channel-sync ----
   async function channelSync(env, corpo) {
     const acao = texto(corpo.acao || corpo.action).trim();
@@ -827,20 +1458,32 @@ function criarCanais(deps) {
     if (!canal) {
       throw erroCanais(400, 'Canal inválido. Use mercadolivre, nuvemshop, bling, wix ou shopee.');
     }
-    if (acao !== 'testar-conexao' && acao !== 'listar-produtos') {
+    if (acao !== 'testar-conexao' && acao !== 'listar-produtos' && acao !== 'publicar-produto') {
       throw erroCanais(400, canal === 'shopee'
         ? 'Shopee é somente leitura neste módulo: use testar-conexao ou listar-produtos. Envio/publicação na Shopee não é feito aqui.'
-        : 'Ação desconhecida: ' + (acao || '(vazia)') + '. Use testar-conexao ou listar-produtos.');
+        : 'Ação desconhecida: ' + (acao || '(vazia)') + '. Use testar-conexao, listar-produtos ou publicar-produto.');
+    }
+    const publicar = acao === 'publicar-produto';
+    const anuncio = publicar ? normalizarAnuncio(corpo.anuncio || corpo.produto) : null;
+    // Validação do anúncio é pura (sem rede/banco): Shopee bloqueia
+    // aqui, antes de credencial e de qualquer chamada ao canal.
+    const faltaAnuncio = publicar ? validarAnuncioPublicacao(canal, anuncio) : [];
+    if (publicar && canal === 'shopee') {
+      return { status: 400, corpo: { ok: false, publicado: false, canal,
+        channel_site_id: numero(corpo.channel_site_id) || null,
+        estado: 'erro', somente_leitura: true, falta: faltaAnuncio,
+        erro: faltaAnuncio[0] } };
     }
 
     const idPedido = numero(corpo.channel_site_id || corpo.channel_id || corpo.id);
     const linha = idPedido ? await buscarPorId(idPedido) : await buscarPorCanal(canal);
     if (!linha) {
-      return { status: 404, corpo: { ok: false, canal, channel_site_id: idPedido || null,
-        estado: 'sem_credencial',
-        falta: ['Criar o canal ' + CANAIS[canal].nome + ' em channel_sites (channel_key=' + canal + ')']
-          .concat(analisarCredencial(canal, '', '').falta),
-        erro: 'Canal ' + CANAIS[canal].nome + ' não encontrado em channel_sites.' } };
+      const falta = ['Criar o canal ' + CANAIS[canal].nome + ' em channel_sites (channel_key=' + canal + ')']
+        .concat(analisarCredencial(canal, '', '').falta, faltaAnuncio);
+      return { status: 404, corpo: { ok: false, ...(publicar ? { publicado: false } : {}),
+        canal, channel_site_id: idPedido || null,
+        estado: 'sem_credencial', falta,
+        erro: 'Canal ' + CANAIS[canal].nome + ' não encontrado em channel_sites. Falta: ' + falta.join(' ') } };
     }
     if (normalizarCanal(linha.channel_key) !== canal) {
       throw erroCanais(400, 'channel_site_id ' + linha.id + ' é do canal ' +
@@ -848,22 +1491,32 @@ function criarCanais(deps) {
     }
 
     if (!linha.api_key_encrypted) {
-      const falta = analisarCredencial(canal, '', linha.site_id).falta;
-      return { status: 400, corpo: { ok: false, canal, channel_site_id: Number(linha.id),
+      const falta = analisarCredencial(canal, '', linha.site_id).falta.concat(faltaAnuncio);
+      return { status: 400, corpo: { ok: false, ...(publicar ? { publicado: false } : {}),
+        canal, channel_site_id: Number(linha.id),
         estado: 'sem_credencial', falta,
         erro: 'Sem credencial no canal ' + CANAIS[canal].nome + '. Falta: ' + falta.join(' ') } };
     }
     const claro = await descriptografarCredencial(env, linha.api_key_encrypted);
     if (claro == null) {
-      const falta = ['Recadastrar a credencial deste canal: a guardada não abre mais (ADMIN_TOKEN ou DATABASE_URL do servidor mudou)'];
-      return { status: 400, corpo: { ok: false, canal, channel_site_id: Number(linha.id),
-        estado: 'erro', falta, erro: falta[0] } };
+      const falta = ['Recadastrar a credencial deste canal: a guardada não abre mais (ADMIN_TOKEN ou DATABASE_URL do servidor mudou)']
+        .concat(faltaAnuncio);
+      return { status: 400, corpo: { ok: false, ...(publicar ? { publicado: false } : {}),
+        canal, channel_site_id: Number(linha.id),
+        estado: 'erro', falta, erro: falta.join(' ') } };
     }
     const analise = analisarCredencial(canal, claro, linha.site_id);
     if (analise.falta.length) {
-      return { status: 400, corpo: { ok: false, canal, channel_site_id: Number(linha.id),
-        estado: 'sem_credencial', falta: analise.falta,
-        erro: 'Credencial incompleta no canal ' + CANAIS[canal].nome + '. Falta: ' + analise.falta.join(' ') } };
+      const falta = analise.falta.concat(faltaAnuncio);
+      return { status: 400, corpo: { ok: false, ...(publicar ? { publicado: false } : {}),
+        canal, channel_site_id: Number(linha.id),
+        estado: 'sem_credencial', falta,
+        erro: 'Credencial incompleta no canal ' + CANAIS[canal].nome + '. Falta: ' + falta.join(' ') } };
+    }
+    if (publicar && faltaAnuncio.length) {
+      return { status: 422, corpo: { ok: false, publicado: false, canal,
+        channel_site_id: Number(linha.id), estado: 'erro', falta: faltaAnuncio,
+        erro: 'Anúncio inválido para o ' + CANAIS[canal].nome + ': ' + faltaAnuncio.join(' ') } };
     }
 
     const ctx = { env, linha, dados: analise.dados, segredos: analise.segredos };
@@ -876,16 +1529,56 @@ function criarCanais(deps) {
           estado: 'conectado', detalhe,
           mensagem: 'Conexão com ' + CANAIS[canal].nome + ' OK.' } };
       }
-      const produtos = await ADAPTADORES[canal].listar(ctx, limite);
-      await gravarTeste(Number(linha.id), true, null);
-      return { status: 200, corpo: { ok: true, canal, channel_site_id: Number(linha.id),
-        estado: 'conectado', somente_leitura: CANAIS[canal].somenteLeitura,
-        total: produtos.length, produtos } };
+      if (acao === 'listar-produtos') {
+        const produtos = await ADAPTADORES[canal].listar(ctx, limite);
+        await gravarTeste(Number(linha.id), true, null);
+        return { status: 200, corpo: { ok: true, canal, channel_site_id: Number(linha.id),
+          estado: 'conectado', somente_leitura: CANAIS[canal].somenteLeitura,
+          total: produtos.length, produtos } };
+      }
+      // publicar-produto: reivindica a chave antes de escrever no
+      // canal; já publicado devolve o mesmo id/url sem nova chamada.
+      const { registro, jaPublicado } = await reivindicarPublicacao(linha, canal, anuncio);
+      if (jaPublicado) {
+        return { status: 200, corpo: { ok: true, publicado: true, ja_publicado: true,
+          canal, channel_site_id: Number(linha.id), estado: 'conectado',
+          anuncio_id: texto(registro.external_id), id_externo: texto(registro.external_id),
+          external_id: texto(registro.external_id),
+          url: registro.url || null, url_externa: registro.url || null,
+          avisos: ['Este anúncio já estava publicado no ' + CANAIS[canal].nome +
+            ' (id ' + texto(registro.external_id) + '): nada foi criado de novo. ' +
+            'Edições posteriores no anúncio não são aplicadas por reenvio.'],
+          mensagem: 'Já publicado no ' + CANAIS[canal].nome + ' (id ' +
+            texto(registro.external_id) + '); envio repetido não duplicou.' } };
+      }
+      try {
+        const r = await PUBLICADORES[canal](ctx, anuncio, registro.external_id || null);
+        await concluirPublicacao(Number(registro.id), r.externalId, r.url);
+        await gravarTeste(Number(linha.id), true, null);
+        return { status: 200, corpo: { ok: true, publicado: true, ja_publicado: false,
+          canal, channel_site_id: Number(linha.id), estado: 'conectado',
+          anuncio_id: r.externalId, id_externo: r.externalId, external_id: r.externalId,
+          url: r.url || null, url_externa: r.url || null,
+          avisos: r.avisos || [],
+          mensagem: 'Publicado no ' + CANAIS[canal].nome + ' (id ' + r.externalId + ')' +
+            (r.url ? ': ' + r.url : '') + '.' +
+            ((r.avisos || []).length ? ' Avisos: ' + r.avisos.join(' ') : '') } };
+      } catch (e) {
+        const msg = redigir(e && e.message, ctx.segredos) || 'Erro publicando no canal';
+        await falharPublicacao(Number(registro.id), e.externalId || null, e.url || null, msg);
+        return { status: e.status || 502, corpo: { ok: false, publicado: false,
+          canal, channel_site_id: Number(linha.id), estado: 'erro', falta: [],
+          id_externo: e.externalId || registro.external_id || null,
+          url_externa: e.url || registro.url || null,
+          erro: msg } };
+      }
     } catch (e) {
       const msg = redigir(e && e.message, ctx.segredos) || 'Erro falando com o canal';
-      await gravarTeste(Number(linha.id), false, msg);
+      // 409 de idempotência não é erro de conexão do canal.
+      if (!(publicar && e.status === 409)) await gravarTeste(Number(linha.id), false, msg);
       return { status: acao === 'testar-conexao' ? 200 : (e.status || 502),
-        corpo: { ok: false, canal, channel_site_id: Number(linha.id),
+        corpo: { ok: false, ...(publicar ? { publicado: false } : {}),
+          canal, channel_site_id: Number(linha.id),
           estado: 'erro', falta: [], erro: msg } };
     }
   }
@@ -910,12 +1603,12 @@ function criarCanais(deps) {
         return jsonCanais(200, await estado(ambiente));
       }
       if (req.method !== 'POST') return jsonCanais(405, { ok: false, erro: 'Use POST nesta rota' });
-      // clone: ações de channel-sync fora daqui (history, filters, pull...)
+      // clone: ações de channel-sync fora daqui (history, filters, pull/push antigos...)
       // são do core (funcoesInvoke) e precisam ler o corpo de novo.
       const corpo = await req.clone().json().catch(() => ({}));
       if (ehCredencial) return jsonCanais(200, await salvarCredencial(ambiente, objeto(corpo)));
       const acaoSync = texto(objeto(corpo).acao || objeto(corpo).action).trim();
-      if (acaoSync !== 'testar-conexao' && acaoSync !== 'listar-produtos') return null;
+      if (acaoSync !== 'testar-conexao' && acaoSync !== 'listar-produtos' && acaoSync !== 'publicar-produto') return null;
       const r = await channelSync(ambiente, objeto(corpo));
       return jsonCanais(r.status, r.corpo);
     } catch (e) {
@@ -929,7 +1622,8 @@ function criarCanais(deps) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     criarCanais, CANAIS, normalizarCanal,
-    _teste: { criptografarCredencial, descriptografarCredencial, analisarCredencial },
+    _teste: { criptografarCredencial, descriptografarCredencial, analisarCredencial,
+      normalizarAnuncio, validarAnuncioPublicacao, chaveIdempotencia, REGRAS_PUBLICACAO },
   };
 }
 

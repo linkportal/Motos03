@@ -5,8 +5,7 @@ import { NeonTransport } from './NeonTransport';
  * Transporte de dados do Motos03: API Neon (Worker `motos03`).
  * O nome FallbackTransport ficou do tempo do Supabase para não mexer
  * em todas as telas/repositórios; hoje ele só delega ao NeonTransport.
- * Não há mais leitura/escrita direta no Supabase: o que resta dele é
- * só o login (auth), conferido pela API a cada chamada.
+ * Login e dados são todos do Neon (0.7.0): nenhum Supabase no caminho.
  */
 export const DATA_BACKEND = 'neon';
 

@@ -18,6 +18,15 @@
 //   GET  /api/modo                (desenvolvimento ou produção)
 //   POST /api/acesso-direto       (passe sem senha, só desenvolvimento)
 //   POST /api/modo                (interruptor, só token Admin real)
+//   POST /api/auth/cadastro|login|sair|trocar-senha
+//   GET  /api/auth/eu | GET /api/auth/estado
+//   POST /api/auth/recadastrar-admin (acesso direto em desenvolvimento
+//        ou token Admin letra A em produção; sem senha padrão)
+//
+// Login (0.7.0, 28/12/2026): usuários e sessões no Neon `motos`
+// (usuarios_login/sessoes_login), senha só como hash PBKDF2-SHA256
+// com sal, token de sessão só como hash SHA-256 no banco. O Supabase
+// saiu de vez: nenhum login, dado ou arquivo fala com ele.
 //
 // Acesso direto de desenvolvimento: o passe (header
 // X-Acesso-Desenvolvimento, emitido por /api/acesso-direto) vale como
@@ -27,7 +36,7 @@
 // continuam exigindo o token Admin de verdade (letra A).
 'use strict';
 
-const VERSAO = '0.6.0';
+const VERSAO = '0.7.0';
 const criarCanaisModulo = typeof criarCanais !== 'undefined' ? criarCanais : require('./canais.cjs').criarCanais;
 const WORKER_NOME = 'motos03';
 
@@ -44,7 +53,8 @@ const PUBLICAS = new Set(['product_items', 'product_categories', 'product_skus',
 // Nunca expostas, nem com token, pela API genérica de dados.
 // (A tabela configurar só é acessada pelas rotas /api/configurar, que
 // nunca devolvem valores — só "configurada / não configurada".)
-const BLOQUEADAS = new Set(['configurar', 'configuracoes']);
+const BLOQUEADAS = new Set(['configurar', 'configuracoes',
+  'usuarios_login', 'sessoes_login']);
 
 const IDENT = /^[a-z_][a-z0-9_]*$/;
 const cacheColunas = new Map();
@@ -57,7 +67,7 @@ function json(status, corpo) {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-Acesso-Desenvolvimento, X-User-Token, X-Auth-Url, apikey',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-Acesso-Desenvolvimento, X-User-Token',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     },
   });
@@ -153,33 +163,309 @@ function exigirAdmin(req, env) {
   if (!ehAdmin(req, env)) throw erro(401, 'Token Admin ausente ou inválido');
 }
 
-// Sessão do cliente/admin logado (login continua no provedor de auth;
-// a API confere o token nele e o papel em contacts). Headers que o
-// front manda: X-User-Token + apikey + X-Auth-Url (host conferido).
-async function usuarioDaSessao(req, env) {
-  const userToken = req.headers.get('x-user-token');
-  const apikey = req.headers.get('apikey');
-  const authUrl = req.headers.get('x-auth-url') || '';
-  if (!userToken || !apikey || !authUrl) return null;
-  let hostOk = false;
+// ---- login no Neon (0.7.0): usuários/sessões próprios, sem Supabase ----
+// usuarios_login: id texto (UUID; no recadastro do admin adota o
+// user_id que o contato admin já tinha, preservando pedidos/carrinho),
+// e-mail único, senha só como hash PBKDF2-SHA256 com sal aleatório
+// (100 mil iterações, igual Dinka01/Dinka02), perfil admin|cliente.
+// sessoes_login: token aleatório de 32 bytes entregue uma vez ao
+// navegador; no banco fica só o hash SHA-256 dele, com validade.
+// Nenhuma resposta devolve senha, hash ou token de outra sessão.
+const SESSAO_LOGIN_MS = 30 * 24 * 60 * 60 * 1000;
+let tabelasLoginProntas = false;
+async function garantirTabelasLogin(env) {
+  if (tabelasLoginProntas || !env || !env.DATABASE_URL) return;
+  const ddl = [
+    "create table if not exists usuarios_login (id text primary key, nome text not null default '', email text not null unique, senha_hash text not null, perfil text not null default 'cliente' check (perfil in ('admin','cliente')), ativo boolean not null default true, tentativas int not null default 0, bloqueado_ate bigint not null default 0, criado_em timestamptz not null default now(), atualizado_em timestamptz not null default now())",
+    "create table if not exists sessoes_login (token_hash text primary key, usuario_id text not null references usuarios_login(id) on delete cascade, expira_em bigint not null, criado_em timestamptz not null default now())",
+    'create index if not exists idx_sessoes_login_usuario on sessoes_login (usuario_id)',
+  ];
+  for (const q of ddl) await sql(env, q, []);
+  tabelasLoginProntas = true;
+}
+const b64Padrao = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const deB64Padrao = (s) => Uint8Array.from(atob(String(s)), (c) => c.charCodeAt(0));
+async function derivarSenha(senha, sal, iteracoes) {
+  const chave = await crypto.subtle.importKey('raw',
+    new TextEncoder().encode(String(senha)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: sal, iterations: iteracoes, hash: 'SHA-256' }, chave, 256);
+  return new Uint8Array(bits);
+}
+async function novaSenhaHash(senha) {
+  const sal = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await derivarSenha(senha, sal, 100000);
+  return 'pbkdf2$100000$' + b64Padrao(sal) + '$' + b64Padrao(hash);
+}
+async function conferirSenhaHash(guardado, senha) {
+  if (!guardado || !String(guardado).startsWith('pbkdf2$')) return false;
+  const partes = String(guardado).split('$');
+  if (partes.length !== 4) return false;
   try {
-    const u = new URL(authUrl);
-    hostOk = u.protocol === 'https:' && (u.hostname.endsWith('.helloreaddy.com') || u.hostname.endsWith('.supabase.co'));
-  } catch { hostOk = false; }
-  if (!hostOk) return null;
-  const r = await fetch(authUrl.replace(/\/+$/, '') + '/auth/v1/user', {
-    headers: { apikey, Authorization: 'Bearer ' + userToken },
-  }).catch(() => null);
-  if (!r || !r.ok) return null;
-  const user = await r.json().catch(() => null);
-  return user && user.id ? user : null;
+    const calc = await derivarSenha(senha, deB64Padrao(partes[2]),
+      parseInt(partes[1], 10) || 100000);
+    const esperado = deB64Padrao(partes[3]);
+    if (calc.length !== esperado.length) return false;
+    let dif = 0;
+    for (let i = 0; i < calc.length; i++) dif |= calc[i] ^ esperado[i];
+    return dif === 0;
+  } catch { return false; }
+}
+async function sha256HexLogin(texto) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+function tokenSessaoDaRequisicao(req) {
+  const cab = (req.headers.get('x-user-token') || '').trim();
+  if (cab) return cab;
+  const auth = (req.headers.get('authorization') || '').trim();
+  // Authorization Bearer também é usado pelo token Admin; aqui só vale
+  // se o valor tiver cara de token de sessão (64 hex), para não
+  // confundir os dois.
+  const m = auth.match(/^Bearer\s+([0-9a-f]{64})$/i);
+  return m ? m[1] : '';
+}
+function usuarioPublico(u) {
+  return { id: String(u.id), email: u.email, nome: u.nome || '',
+    perfil: u.perfil === 'admin' ? 'admin' : 'cliente',
+    role: u.perfil === 'admin' ? 'admin' : 'user',
+    user_metadata: { name: u.nome || '' } };
+}
+async function criarSessaoLogin(env, usuario) {
+  const token = [...crypto.getRandomValues(new Uint8Array(32))]
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
+  const expiraEm = Date.now() + SESSAO_LOGIN_MS;
+  await sql(env,
+    'insert into sessoes_login (token_hash, usuario_id, expira_em) values ($1,$2,$3)',
+    [await sha256HexLogin(token), String(usuario.id), expiraEm]);
+  // Limpeza oportunista das sessões vencidas deste usuário.
+  await sql(env, 'delete from sessoes_login where usuario_id = $1 and expira_em <= $2',
+    [String(usuario.id), Date.now()]).catch(() => []);
+  return { token, expiraEm };
+}
+async function usuarioDaSessao(req, env) {
+  const token = tokenSessaoDaRequisicao(req);
+  if (!token || !env || !env.DATABASE_URL) return null;
+  try {
+    await garantirTabelasLogin(env);
+    const rows = await sql(env,
+      'select u.id, u.nome, u.email, u.perfil, u.ativo ' +
+      'from sessoes_login s join usuarios_login u on u.id = s.usuario_id ' +
+      'where s.token_hash = $1 and s.expira_em > $2',
+      [await sha256HexLogin(token), Date.now()]);
+    const u = rows[0];
+    return u && u.ativo !== false ? usuarioPublico(u) : null;
+  } catch { return null; }
 }
 async function ehAdminSessao(req, env) {
   const user = await usuarioDaSessao(req, env);
   if (!user) return false;
+  if (user.perfil === 'admin') return true;
   const rows = await sql(env, 'select role from contacts where user_id = $1 limit 1',
     [String(user.id)]).catch(() => []);
   return Boolean(rows.length && rows[0].role === 'admin');
+}
+function validarCadastroLogin(corpo, exigirNome) {
+  const nome = String((corpo && (corpo.nome || corpo.name)) || '').trim().slice(0, 120);
+  const email = String((corpo && corpo.email) || '').trim().toLowerCase().slice(0, 160);
+  const senha = String((corpo && (corpo.senha || corpo.password)) || '');
+  if (exigirNome && !nome) throw erro(400, 'Informe o nome.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    throw erro(400, 'Informe um e-mail válido.');
+  if (senha.length < 8)
+    throw erro(400, 'A senha precisa ter pelo menos 8 caracteres.');
+  if (senha.length > 200) throw erro(400, 'Senha longa demais.');
+  return { nome, email, senha };
+}
+// Garante o contato/perfil ligado ao login (contacts.user_id), sem
+// apagar nem duplicar o contato admin que já existia.
+async function ligarContatoLogin(env, usuario, nome) {
+  try {
+    const existentes = await sql(env,
+      'select id from contacts where user_id = $1 limit 1', [String(usuario.id)]);
+    if (existentes.length) {
+      await sql(env,
+        'update contacts set email = $2, name = case when coalesce(name,\'\') = \'\' then $3 else name end, ' +
+        'role = $4, updated_at = now() where id = $1',
+        [existentes[0].id, usuario.email, nome || usuario.nome || '',
+         usuario.perfil === 'admin' ? 'admin' : 'user']);
+      return;
+    }
+    await sql(env,
+      'insert into contacts (name, email, role, user_id, plataforma, canal, store_code) ' +
+      "values ($1,$2,$3,$4,'Loja','Site','moto')",
+      [nome || usuario.nome || '', usuario.email,
+       usuario.perfil === 'admin' ? 'admin' : 'user', String(usuario.id)]);
+  } catch { /* perfil é apoio; o login em si já está gravado */ }
+}
+async function tratarAuth(req, env, caminho) {
+  if (!caminho.startsWith('/api/auth/')) return null;
+  try {
+    if (!env.DATABASE_URL)
+      throw erro(503, 'DATABASE_URL não configurada no servidor; login desligado.');
+    await garantirTabelasLogin(env);
+    const acao = caminho.slice('/api/auth/'.length);
+
+    if (acao === 'estado' && req.method === 'GET') {
+      const rows = await sql(env,
+        "select count(*)::int as n from usuarios_login where perfil = 'admin' and ativo", []);
+      const modo = await estadoModo(env);
+      return json(200, { ok: true, temAdmin: Number(rows[0].n) > 0,
+        producao: modo.producao, acessoDireto: modo.acessoDireto });
+    }
+    if (acao === 'eu' && req.method === 'GET') {
+      const user = await usuarioDaSessao(req, env);
+      if (!user) throw erro(401, 'Sessão expirada. Faça login novamente.');
+      return json(200, { ok: true, user, isAdmin: user.perfil === 'admin' });
+    }
+    if (req.method !== 'POST') return json(405, { erro: 'Método não permitido em ' + caminho });
+    const corpo = await req.json().catch(() => ({}));
+
+    if (acao === 'cadastro') {
+      const { nome, email, senha } = validarCadastroLogin(corpo, true);
+      const ja = await sql(env, 'select id from usuarios_login where email = $1', [email]);
+      if (ja.length) throw erro(409, 'Este e-mail já está cadastrado. Faça login.');
+      // E-mail do contato admin antigo não pode ser tomado por cadastro
+      // comum: o admin se recadastra pelo caminho autorizado abaixo.
+      const contatoAdmin = await sql(env,
+        "select id from contacts where lower(coalesce(email,'')) = $1 and role = 'admin' limit 1",
+        [email]).catch(() => []);
+      if (contatoAdmin.length)
+        throw erro(409, 'Este e-mail é do administrador. Use "Recadastrar o administrador" ' +
+          'na tela de login (acesso direto em desenvolvimento, token Admin em produção).');
+      const id = crypto.randomUUID();
+      const rows = await sql(env,
+        'insert into usuarios_login (id, nome, email, senha_hash, perfil) ' +
+        "values ($1,$2,$3,$4,'cliente') returning id, nome, email, perfil",
+        [id, nome, email, await novaSenhaHash(senha)]);
+      const usuario = usuarioPublico(rows[0]);
+      await ligarContatoLogin(env, usuario, nome);
+      const sessao = await criarSessaoLogin(env, usuario);
+      return json(200, { ok: true, user: usuario, isAdmin: false,
+        token: sessao.token, expiraEm: sessao.expiraEm });
+    }
+
+    if (acao === 'login') {
+      const email = String(corpo.email || '').trim().toLowerCase().slice(0, 160);
+      const senha = String(corpo.senha || corpo.password || '');
+      if (!email || !senha) throw erro(400, 'Informe e-mail e senha.');
+      const rows = await sql(env,
+        'select id, nome, email, senha_hash, perfil, ativo, tentativas, bloqueado_ate ' +
+        'from usuarios_login where email = $1', [email]);
+      const u = rows[0];
+      const generico = 'E-mail ou senha incorretos.';
+      if (!u || u.ativo === false) {
+        // Gasta o mesmo tempo de um hash para não revelar se o e-mail existe.
+        await derivarSenha(senha, new Uint8Array(16), 100000).catch(() => null);
+        throw erro(401, generico);
+      }
+      if (Number(u.bloqueado_ate || 0) > Date.now())
+        throw erro(429, 'Muitas tentativas. Aguarde alguns minutos e tente de novo.');
+      if (!await conferirSenhaHash(u.senha_hash, senha)) {
+        const tentativas = Number(u.tentativas || 0) + 1;
+        await sql(env,
+          'update usuarios_login set tentativas = $2, bloqueado_ate = $3, atualizado_em = now() where id = $1',
+          [u.id, tentativas >= 8 ? 0 : tentativas,
+           tentativas >= 8 ? Date.now() + 15 * 60 * 1000 : 0]).catch(() => []);
+        throw erro(401, generico);
+      }
+      await sql(env,
+        'update usuarios_login set tentativas = 0, bloqueado_ate = 0, atualizado_em = now() where id = $1',
+        [u.id]).catch(() => []);
+      const usuario = usuarioPublico(u);
+      const sessao = await criarSessaoLogin(env, usuario);
+      return json(200, { ok: true, user: usuario,
+        isAdmin: usuario.perfil === 'admin',
+        token: sessao.token, expiraEm: sessao.expiraEm });
+    }
+
+    if (acao === 'sair') {
+      const token = tokenSessaoDaRequisicao(req);
+      if (token)
+        await sql(env, 'delete from sessoes_login where token_hash = $1',
+          [await sha256HexLogin(token)]).catch(() => []);
+      return json(200, { ok: true });
+    }
+
+    if (acao === 'trocar-senha') {
+      const user = await usuarioDaSessao(req, env);
+      if (!user) throw erro(401, 'Sessão expirada. Faça login novamente.');
+      const atual = String(corpo.senhaAtual || corpo.senha_atual || '');
+      const nova = String(corpo.novaSenha || corpo.nova_senha || '');
+      if (nova.length < 8) throw erro(400, 'A nova senha precisa ter pelo menos 8 caracteres.');
+      const rows = await sql(env, 'select senha_hash from usuarios_login where id = $1', [user.id]);
+      if (!rows.length || !await conferirSenhaHash(rows[0].senha_hash, atual))
+        throw erro(401, 'Senha atual incorreta.');
+      await sql(env,
+        'update usuarios_login set senha_hash = $2, atualizado_em = now() where id = $1',
+        [user.id, await novaSenhaHash(nova)]);
+      // Trocar a senha encerra as outras sessões; a atual continua.
+      const token = tokenSessaoDaRequisicao(req);
+      await sql(env,
+        'delete from sessoes_login where usuario_id = $1 and token_hash <> $2',
+        [user.id, await sha256HexLogin(token)]).catch(() => []);
+      return json(200, { ok: true, mensagem: 'Senha trocada. Outras sessões foram encerradas.' });
+    }
+
+    if (acao === 'recadastrar-admin') {
+      // Sem senha padrão e sem cadastro aberto de admin: só quem já
+      // tem autoridade recadastra — passe de desenvolvimento (só
+      // enquanto produção desligada), token Admin de verdade (letra A)
+      // ou sessão de um admin já existente. Em produção, portanto,
+      // exige login de admin ou token A.
+      const autorizado = (await ehAdminRealConfigurar(req, env)) ||
+        (await ehAcessoDireto(req, env)) || (await ehAdminSessao(req, env));
+      if (!autorizado)
+        throw erro(401, 'Recadastrar o administrador exige autoridade: em desenvolvimento, ' +
+          'entre primeiro pelo botão "Acesso direto (desenvolvimento)"; em produção, ' +
+          'faça login como administrador ou cole o token Admin (letra A).');
+      const { nome, email, senha } = validarCadastroLogin(corpo, true);
+      const hash = await novaSenhaHash(senha);
+      const existente = await sql(env,
+        'select id, perfil from usuarios_login where email = $1', [email]);
+      let usuario;
+      if (existente.length) {
+        // Redefine a senha e promove a admin (recuperação do admin).
+        const rows = await sql(env,
+          "update usuarios_login set nome = $2, senha_hash = $3, perfil = 'admin', " +
+          'ativo = true, tentativas = 0, bloqueado_ate = 0, atualizado_em = now() ' +
+          'where id = $1 returning id, nome, email, perfil',
+          [existente[0].id, nome, hash]);
+        usuario = usuarioPublico(rows[0]);
+      } else {
+        // Migração: adota o user_id do contato admin antigo (pedidos,
+        // carrinho e perfil continuam ligados), se ele existir e
+        // ainda não tiver login.
+        let id = crypto.randomUUID();
+        const contatoAdmin = await sql(env,
+          "select user_id from contacts where role = 'admin' and coalesce(user_id,'') <> '' " +
+          'order by id limit 1', []).catch(() => []);
+        if (contatoAdmin.length) {
+          const ocupado = await sql(env, 'select id from usuarios_login where id = $1',
+            [String(contatoAdmin[0].user_id)]);
+          if (!ocupado.length) id = String(contatoAdmin[0].user_id);
+        }
+        const rows = await sql(env,
+          'insert into usuarios_login (id, nome, email, senha_hash, perfil) ' +
+          "values ($1,$2,$3,$4,'admin') returning id, nome, email, perfil",
+          [id, nome, email, hash]);
+        usuario = usuarioPublico(rows[0]);
+      }
+      // Sessões antigas desse admin morrem; nasce uma nova já logada.
+      await sql(env, 'delete from sessoes_login where usuario_id = $1', [usuario.id])
+        .catch(() => []);
+      await ligarContatoLogin(env, usuario, nome);
+      const sessao = await criarSessaoLogin(env, usuario);
+      return json(200, { ok: true, user: usuario, isAdmin: true,
+        token: sessao.token, expiraEm: sessao.expiraEm,
+        mensagem: 'Administrador recadastrado no Neon. Entre com este e-mail e a senha ' +
+          'que você acabou de definir — não existe senha padrão.' });
+    }
+
+    return json(404, { erro: 'Rota de login não encontrada: ' + caminho });
+  } catch (e) {
+    return json(e.status || 500, { erro: e.message || 'Erro interno' });
+  }
 }
 
 // Admin de verdade OU passe de desenvolvimento válido (produção
@@ -368,6 +654,13 @@ async function inserir(env, tabela, dados) {
       nomes.map((n) => campos[n]));
     saida.push(achatarDados(rows[0]));
   }
+  // Importação preservando id: a sequência precisa passar do maior id,
+  // senão o próximo cadastro sem id colide com o importado.
+  if (cols.has('id') && linhas.some((l) => l && Number.isFinite(Number(l.id)))) {
+    await sql(env,
+      "select setval(pg_get_serial_sequence($1, 'id'), " +
+      'coalesce((select max(id) from ' + tabela + '), 1))', [tabela]).catch(() => []);
+  }
   return saida;
 }
 
@@ -478,8 +771,7 @@ async function garantirColunasCadastro(env) {
 }
 
 // Escrita do cadastro: token Admin OU passe de desenvolvimento OU sessão
-// do login atual conferida no provedor de autenticação + papel admin em
-// contacts (user_id).
+// do login Neon com perfil admin (usuarios_login).
 async function exigirCadastro(req, env) {
   if (await ehAdminOuDesenvolvimento(req, env)) return;
   const user = await usuarioDaSessao(req, env);
@@ -1189,11 +1481,11 @@ function paginaInicial() {
 async function tabelasBackup(env) {
   const rows = await sql(env,
     "select table_name from information_schema.tables where table_schema='public' " +
-    "and table_name not in ('configurar','configuracoes','midia_arquivos') order by table_name", []);
+    "and table_name not in ('configurar','configuracoes','midia_arquivos','usuarios_login','sessoes_login') order by table_name", []);
   return rows.map((r) => r.table_name).filter((t) => IDENT.test(t));
 }
 function achatarLinha(linha) {
-  const { dados, ...resto } = linha || {};
+  const { dados, password_hash, senha_hash, token_hash, ...resto } = linha || {};
   const extras = dados && typeof dados === 'object' ? dados : {};
   const saida = { ...extras };
   for (const [k, v] of Object.entries(resto)) if (v !== null && v !== undefined) saida[k] = v;
@@ -1227,7 +1519,8 @@ async function adminBackup(req, env, corpo) {
     const payload = {
       app: 'motos03-backup', version: 2, created_at: new Date().toISOString(),
       origem: 'Neon projeto motos (banco atual do site)',
-      fora_do_arquivo: ['configurar (chaves A–F: recadastrar em Admin → Configurações)'],
+      fora_do_arquivo: ['configurar (chaves A–F: recadastrar em Admin → Configurações)',
+        'usuarios_login/sessoes_login (senhas e sessões nunca vão no arquivo; recadastrar o admin na tela de login)'],
       tables,
     };
     // Registra a data do último backup para a tela mostrar (settings).
@@ -1377,6 +1670,8 @@ async function funcoesInvoke(req, env, nome, body) {
     if (await ehAdminOuDesenvolvimento(req, env)) return { role: 'admin' };
     const user = await usuarioDaSessao(req, env);
     if (!user) throw erro(401, 'Sessão expirada. Faça login novamente.');
+    if (user.perfil === 'admin')
+      return { role: 'admin', id: String(user.id), email: user.email || null };
     const row = await umF(env, 'contacts', { user_id: String(user.id) }, 'role');
     return { role: (row && row.role) || 'user', id: String(user.id), email: user.email || null };
   }
@@ -3450,7 +3745,7 @@ async function wixF(env, nome, body, action) {
     'Cadastre a credencial em Canais e a sincronização será ligada sobre ela.');
 }
 
-// Cliente logado (sessão conferida no provedor de auth): leitura e
+// Cliente logado (sessão conferida no Neon, sessoes_login): leitura e
 // escrita só nos próprios registros. Admin não passa por aqui.
 function filtroEq(op, col) {
   if (op.eq && op.eq[col] !== undefined) return op.eq[col];
@@ -3539,6 +3834,8 @@ async function tratar(req, env) {
       }
       return json(200, { ok: true, versao: VERSAO, database: banco, escrita: env.ADMIN_TOKEN ? 'com token Admin' : 'desligada (sem ADMIN_TOKEN)' });
     }
+    const respAuth = await tratarAuth(req, env, caminho);
+    if (respAuth) return respAuth;
     const respModo = await tratarModoAcesso(req, env, caminho);
     if (respModo) return respModo;
     if (caminho.startsWith('/api/configurar')) return await tratarConfigurar(req, env, caminho);
@@ -3655,5 +3952,6 @@ async function tratar(req, env) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { tratar, VERSAO, TABELAS, PUBLICAS,
     _teste: { CATALOGO, padronizarNome, criptografarCom, descriptografarCom,
-      estadoModo, ehAcessoDireto, ehAdminRealConfigurar, adminBackup, achatarLinha } };
+      estadoModo, ehAcessoDireto, ehAdminRealConfigurar, adminBackup, achatarLinha,
+      novaSenhaHash, conferirSenhaHash, validarCadastroLogin, usuarioPublico } };
 }

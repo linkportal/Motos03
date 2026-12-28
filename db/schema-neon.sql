@@ -78,3 +78,11 @@ alter table product_items add column if not exists auto_sync boolean default fal
 alter table product_custom_fields add column if not exists field_type text;
 alter table product_custom_fields add column if not exists options jsonb not null default '[]';
 alter table product_custom_fields add column if not exists required boolean default false;
+
+-- Login próprio no Neon (0.7.0, 28/12/2026), sem Supabase e sem senha
+-- padrão: senha só como hash PBKDF2-SHA256 com sal; token de sessão só
+-- como hash SHA-256. A API também cria na primeira chamada de login.
+-- Fora do backup de dados e da API genérica (tabela bloqueada).
+create table if not exists usuarios_login (id text primary key, nome text not null default '', email text not null unique, senha_hash text not null, perfil text not null default 'cliente' check (perfil in ('admin','cliente')), ativo boolean not null default true, tentativas int not null default 0, bloqueado_ate bigint not null default 0, criado_em timestamptz not null default now(), atualizado_em timestamptz not null default now());
+create table if not exists sessoes_login (token_hash text primary key, usuario_id text not null references usuarios_login(id) on delete cascade, expira_em bigint not null, criado_em timestamptz not null default now());
+create index if not exists idx_sessoes_login_usuario on sessoes_login (usuario_id);
